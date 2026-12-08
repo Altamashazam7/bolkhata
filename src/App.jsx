@@ -2,12 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import { parseMessage, formatRupees } from './messageParser'
 import { contactDetails } from './contactMatching'
 import { createSpeechFriendlyText } from './speechText'
+import { createTransaction, getTransactions } from './services/transactionService.js'
 import './App.css'
 
-const initialLedger = {
-  Ramesh: 300,
-  'Sharma ji': 1500,
-  'Geeta didi': 0,
+const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
+
+function calculateLedger(transactions) {
+  const ledger = { ...initialLedger }
+
+  for (const transaction of transactions) {
+    const amount = transaction.transactionType === 'repayment'
+      ? -transaction.amount
+      : transaction.amount
+    ledger[transaction.contact] = (ledger[transaction.contact] ?? 0) + amount
+  }
+
+  return ledger
 }
 
 const initialMessages = [
@@ -225,6 +235,25 @@ function App() {
     typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
 
   useEffect(() => {
+    let active = true
+    getTransactions()
+      .then((storedTransactions) => {
+        if (!active) return
+        setTransactions(storedTransactions)
+        setLedger(calculateLedger(storedTransactions))
+      })
+      .catch((error) => {
+        if (!active) return
+        console.error('Failed to load transactions:', error)
+        setNotice('Could not load transactions from the database.')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
     const messagesContainer = messagesContainerRef.current
     if (messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight
   }, [messages])
@@ -288,7 +317,7 @@ function App() {
     speakResponse(parsed)
   }
 
-  function confirmEntry(id) {
+  async function confirmEntry(id) {
     const transaction = messages.find((message) => message.id === id)
     if (!transaction || transaction.status !== undefined || resolvedTransactions.current.has(id)) return
     resolvedTransactions.current.add(id)
@@ -298,6 +327,22 @@ function App() {
       : transaction.amount
     const ignoredAmount = transaction.amount - appliedAmount
 
+    let savedTransaction
+    try {
+      savedTransaction = await createTransaction({
+        contact: transaction.contact,
+        amount: appliedAmount,
+        transactionType: transaction.transactionType,
+      })
+    } catch (error) {
+      resolvedTransactions.current.delete(id)
+      console.error('Failed to save transaction:', error)
+      setNotice('Could not save the transaction. Please try again.')
+      window.clearTimeout(noticeTimeoutRef.current)
+      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+      return
+    }
+
     setLedger((current) => ({
       ...current,
       [transaction.contact]:
@@ -305,13 +350,7 @@ function App() {
           ? current[transaction.contact] - appliedAmount
           : current[transaction.contact] + appliedAmount,
     }))
-    setTransactions((current) => [...current, {
-      id: transaction.id,
-      contact: transaction.contact,
-      amount: appliedAmount,
-      transactionType: transaction.transactionType,
-      createdAt: Date.now(),
-    }])
+    setTransactions((current) => [...current, savedTransaction])
     setMessages((current) => current.map((message) =>
       message.id === id
         ? { ...message, amount: appliedAmount, ignoredAmount, status: 'confirmed' }
@@ -348,8 +387,15 @@ function App() {
     window.speechSynthesis?.cancel()
     resolvedTransactions.current.clear()
     nextId.current = 3
-    setLedger({ ...initialLedger })
-    setTransactions([])
+    getTransactions()
+      .then((storedTransactions) => {
+        setTransactions(storedTransactions)
+        setLedger(calculateLedger(storedTransactions))
+      })
+      .catch((error) => {
+        console.error('Failed to reload transactions:', error)
+        setNotice('Could not load transactions from the database.')
+      })
     setMessages(initialMessages)
     setDraft('')
     setActiveContact('Ramesh')

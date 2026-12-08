@@ -1,0 +1,62 @@
+import { supabase } from '../lib/supabase'
+
+const transactionSelection = 'id, customer_id, type, amount, created_at, customers(name)'
+
+function mapTransaction(row) {
+  const transactionType =
+    row.type === 'udhaar' ? 'loan' :
+      row.type === 'jama' ? 'repayment' :
+        null
+
+  if (!transactionType || !row.customers?.name) {
+    throw new Error('Received an invalid transaction record from Supabase.')
+  }
+
+  return {
+    id: row.id,
+    contact: row.customers.name,
+    amount: row.amount,
+    transactionType,
+    createdAt: new Date(row.created_at).getTime(),
+  }
+}
+
+export const transactionRepository = {
+  async getAll() {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select(transactionSelection)
+      .order('created_at', { ascending: true })
+
+    if (error) throw error
+
+    return data.map(mapTransaction)
+  },
+
+  async create({ contact, amount, transactionType }) {
+    const type =
+      transactionType === 'loan' ? 'udhaar' :
+        transactionType === 'repayment' ? 'jama' :
+          null
+
+    if (!type) throw new Error(`Unsupported transaction type: ${transactionType}`)
+
+    const { data: customer, error: customerError } = await supabase
+      .from('customers')
+      .select('id')
+      .eq('name', contact)
+      .single()
+
+    if (customerError) throw customerError
+
+    const { data, error } = await supabase
+      .from('transactions')
+      .insert({ customer_id: customer.id, type, amount })
+      .select(transactionSelection)
+      .single()
+
+    if (error) throw error
+
+    return mapTransaction(data)
+  },
+}
