@@ -1,23 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { parseMessage, formatRupees } from './messageParser'
-import { contactDetails } from './contactMatching'
+import { contactDetails, normalizeName } from './contactMatching'
 import { createSpeechFriendlyText } from './speechText'
+import { getCustomers } from './services/customerService.js'
+import { getCustomerBalance } from './services/balanceService.js'
 import { createTransaction, getTransactions } from './services/transactionService.js'
 import './App.css'
 
 const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
 
-function calculateLedger(transactions) {
-  const ledger = { ...initialLedger }
+async function loadLedger() {
+  const customers = await getCustomers()
+  const balances = await Promise.all(contactDetails.map(async ({ name }) => {
+    const customer = customers.find((entry) => entry.name === name)
+    if (!customer) throw new Error(`Customer not found in the database: ${name}`)
+    return [name, await getCustomerBalance(customer.id)]
+  }))
 
-  for (const transaction of transactions) {
-    const amount = transaction.transactionType === 'repayment'
-      ? -transaction.amount
-      : transaction.amount
-    ledger[transaction.contact] = (ledger[transaction.contact] ?? 0) + amount
-  }
-
-  return ledger
+  return { ...initialLedger, ...Object.fromEntries(balances) }
 }
 
 const initialMessages = [
@@ -236,11 +236,11 @@ function App() {
 
   useEffect(() => {
     let active = true
-    getTransactions()
-      .then((storedTransactions) => {
+    Promise.all([getTransactions(), loadLedger()])
+      .then(([storedTransactions, storedLedger]) => {
         if (!active) return
         setTransactions(storedTransactions)
-        setLedger(calculateLedger(storedTransactions))
+        setLedger(storedLedger)
       })
       .catch((error) => {
         if (!active) return
@@ -343,23 +343,33 @@ function App() {
       return
     }
 
-    setLedger((current) => ({
-      ...current,
-      [transaction.contact]:
-        transaction.transactionType === 'repayment'
-          ? current[transaction.contact] - appliedAmount
-          : current[transaction.contact] + appliedAmount,
-    }))
     setTransactions((current) => [...current, savedTransaction])
     setMessages((current) => current.map((message) =>
       message.id === id
         ? { ...message, amount: appliedAmount, ignoredAmount, status: 'confirmed' }
         : message,
     ))
+
+    let updatedBalance
+    try {
+      updatedBalance = await getCustomerBalance(savedTransaction.customerId)
+      setLedger((current) => ({
+        ...current,
+        [transaction.contact]: updatedBalance,
+      }))
+    } catch (error) {
+      console.error('Failed to refresh customer balance:', error)
+      setNotice('The transaction was saved, but the balance could not be refreshed.')
+      window.clearTimeout(noticeTimeoutRef.current)
+      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+    }
+
     addAssistantMessage({
-      text: ignoredAmount > 0
-        ? `${transaction.contact} ka baaki ${formatRupees(currentBalance)} tha. ${formatRupees(appliedAmount)} jama apply kiya; extra ${formatRupees(ignoredAmount)} ignore kiya. Balance ab ${formatRupees(currentBalance - appliedAmount)} hai.`
-        : `Ho gaya! ${transaction.contact} ka khata update kar diya.`,
+      text: updatedBalance === undefined
+        ? 'Entry save ho gayi, lekin balance refresh nahi ho saka.'
+        : ignoredAmount > 0
+          ? `${transaction.contact} ka baaki ${formatRupees(currentBalance)} tha. ${formatRupees(appliedAmount)} jama apply kiya; extra ${formatRupees(ignoredAmount)} ignore kiya. Balance ab ${formatRupees(updatedBalance)} hai.`
+          : `Ho gaya! ${transaction.contact} ka khata update kar diya.`,
       kind: 'reply',
     })
   }
@@ -387,10 +397,10 @@ function App() {
     window.speechSynthesis?.cancel()
     resolvedTransactions.current.clear()
     nextId.current = 3
-    getTransactions()
-      .then((storedTransactions) => {
+    Promise.all([getTransactions(), loadLedger()])
+      .then(([storedTransactions, storedLedger]) => {
         setTransactions(storedTransactions)
-        setLedger(calculateLedger(storedTransactions))
+        setLedger(storedLedger)
       })
       .catch((error) => {
         console.error('Failed to reload transactions:', error)
@@ -422,7 +432,25 @@ function App() {
     recognition.interimResults = false
     recognition.onresult = (event) => {
       const transcript = event.results[0][0].transcript
-      setDraft(transcript)
+      const normalizedTranscript = normalizeName(transcript)
+      const pendingConfirmation = [...messages].reverse().find(
+        (message) => message.kind === 'confirmation' && message.status === undefined,
+      )
+
+      setDraft('')
+      if (
+        pendingConfirmation &&
+        ['haan', 'हाँ', 'हां', 'yes', 'sahi hai', 'सही है'].includes(normalizedTranscript)
+      ) {
+        void confirmEntry(pendingConfirmation.id)
+      } else if (
+        pendingConfirmation &&
+        ['nahi', 'नहीं', 'नही', 'no'].includes(normalizedTranscript)
+      ) {
+        cancelEntry(pendingConfirmation.id)
+      } else {
+        sendMessage(transcript)
+      }
       setListening(false)
     }
     recognition.onerror = () => {

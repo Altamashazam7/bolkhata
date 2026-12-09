@@ -14,6 +14,7 @@ function mapTransaction(row) {
 
   return {
     id: row.id,
+    customerId: row.customer_id,
     contact: row.customers.name,
     amount: row.amount,
     transactionType,
@@ -31,6 +32,21 @@ export const transactionRepository = {
     if (error) throw error
 
     return data.map(mapTransaction)
+  },
+
+  async getCustomerBalance(customerId) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('type, amount')
+      .eq('customer_id', customerId)
+
+    if (error) throw error
+
+    return data.reduce((balance, transaction) => {
+      if (transaction.type === 'udhaar') return balance + transaction.amount
+      if (transaction.type === 'jama') return balance - transaction.amount
+      throw new Error(`Unsupported transaction type: ${transaction.type}`)
+    }, 0)
   },
 
   async create({ contact, amount, transactionType }) {
