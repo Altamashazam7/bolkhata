@@ -11,6 +11,7 @@ import {
 import { getCustomerBalance } from './services/balanceService.js'
 import { clearMessages, getMessages, saveMessages, updateMessage } from './services/messageService.js'
 import { createTransaction, getTransactions } from './services/transactionService.js'
+import { createWhatsAppReminderUrl } from './whatsappReminder.js'
 import './App.css'
 
 const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
@@ -60,6 +61,7 @@ function Icon({ name, size = 20 }) {
     plus: <><path d="M12 5v14M5 12h14" /></>,
     arrow: <><path d="M7 17 17 7M7 7h10v10" /></>,
     reset: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></>,
+    download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5M12 15V3" /></>,
   }
 
   return (
@@ -355,6 +357,7 @@ function App() {
   const [customerMenuId, setCustomerMenuId] = useState(null)
   const [mobileCustomerMenuOpen, setMobileCustomerMenuOpen] = useState(false)
   const [messages, setMessages] = useState(initialMessages)
+  const [pdfExporter, setPdfExporter] = useState(null)
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
   const recognitionRef = useRef(null)
@@ -408,6 +411,23 @@ function App() {
         if (!active) return
         console.error('Failed to load conversation history:', error)
         setNotice('Could not load conversation history from the database.')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    import('./pdf/exportLedgerPdf.js')
+      .then(({ exportLedgerPdf }) => {
+        if (active) setPdfExporter(() => exportLedgerPdf)
+      })
+      .catch((error) => {
+        if (!active) return
+        console.error('Failed to load PDF export:', error)
+        setNotice('Could not prepare the ledger PDF. Please try again later.')
       })
 
     return () => {
@@ -716,6 +736,25 @@ function App() {
     setNotice('')
   }
 
+  function downloadCurrentLedger() {
+    if (!activeCustomer || !pdfExporter) return
+
+    try {
+      pdfExporter({
+        customerName: activeCustomer.name,
+        currentBalance: ledger[activeCustomer.name] ?? 0,
+        transactions: transactions.filter(
+          (transaction) => transaction.customerId === activeCustomer.id,
+        ),
+      })
+    } catch (error) {
+      console.error('Failed to export ledger PDF:', error)
+      setNotice('Could not download the ledger PDF. Please try again.')
+      window.clearTimeout(noticeTimeoutRef.current)
+      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+    }
+  }
+
   function startVoiceInput() {
     if (listening) {
       recognitionRef.current?.stop()
@@ -772,6 +811,13 @@ function App() {
 
   const activePresentation = getCustomerPresentation(activeContact)
   const activeCustomer = customers.find((customer) => customer.name === activeContact)
+  const reminderUrl = activeCustomer?.phone?.trim()
+    ? createWhatsAppReminderUrl(
+      activeCustomer.phone,
+      activeCustomer.name,
+      ledger[activeCustomer.name] ?? 0,
+    )
+    : null
 
   return (
     <main className="app-shell">
@@ -895,6 +941,29 @@ function App() {
             <Icon name="reset" size={16} />
             <span>Demo Reset</span>
           </button>
+          {activeCustomer && (
+            <button
+              className="reset-button download-pdf-button"
+              type="button"
+              aria-label="Download PDF"
+              title="Download PDF"
+              disabled={!pdfExporter}
+              onClick={downloadCurrentLedger}
+            >
+              <Icon name="download" size={16} />
+              <span>Download PDF</span>
+            </button>
+          )}
+          {reminderUrl && (
+            <a
+              className="reminder-button"
+              href={reminderUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Send Reminder
+            </a>
+          )}
           <UnavailableButton
             label="Search conversation"
             className="icon-button chat-search"
@@ -918,6 +987,7 @@ function App() {
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={!pdfExporter}
                   onClick={() => {
                     setMobileCustomerMenuOpen(false)
                     setCustomerDialog({ mode: 'create', customer: null })
@@ -947,6 +1017,18 @@ function App() {
                 >
                   Archive customer
                 </button>
+                {activeCustomer && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileCustomerMenuOpen(false)
+                      downloadCurrentLedger()
+                    }}
+                  >
+                    Download PDF
+                  </button>
+                )}
               </div>
             )}
           </div>
