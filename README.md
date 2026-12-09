@@ -4,7 +4,7 @@
 
 BolKhata is a mobile-first bookkeeping assistant designed around the way many shopkeepers already talk about credit: **udhaar** and **jama**. Record a transaction in Hindi, review it before saving, and ask for a balance or a quick summary—all through a familiar chat interface.
 
-> **Hackathon demo:** BolKhata is a self-contained React prototype. It needs no account, API key, or backend. Demo ledger data and transactions live in React state and reset when the page reloads.
+> **Hackathon demo:** BolKhata uses Supabase to persist customers, transactions, balances derived from transactions, and conversation history. Authentication is not currently implemented.
 
 ## The problem
 
@@ -58,6 +58,8 @@ npm ci
 ```
 
 ## Local development
+
+Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the connected Supabase project. Apply the SQL migration in `supabase/migrations` before starting the app; it creates the messages table and its access policy.
 
 ```sh
 npm run dev
@@ -129,4 +131,4 @@ See today's confirmed entries and udhaar and jama totals. **Demo Reset** restore
 
 BolKhata is built as a focused hackathon demo of a conversational interface for a practical, everyday bookkeeping task. The prototype prioritizes a fast mobile workflow, Hindi-first voice interaction, explicit confirmation before ledger changes, and a resettable dataset that makes judging and live demos straightforward.
 
-**Current scope:** The ledger, transactions, and conversation are held in browser memory. Reloading the page resets the data; this prototype does not sync across devices or persist records to a server.
+**Current scope:** Customers, transactions, and conversation messages persist in Supabase. The app loads the latest 100 messages on startup. Authentication and per-user data isolation are not implemented.

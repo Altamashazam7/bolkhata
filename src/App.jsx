@@ -4,6 +4,7 @@ import { contactDetails, normalizeName } from './contactMatching'
 import { createSpeechFriendlyText } from './speechText'
 import { getCustomers } from './services/customerService.js'
 import { getCustomerBalance } from './services/balanceService.js'
+import { clearMessages, getMessages, saveMessages, updateMessage } from './services/messageService.js'
 import { createTransaction, getTransactions } from './services/transactionService.js'
 import './App.css'
 
@@ -226,10 +227,10 @@ function App() {
   const [notice, setNotice] = useState('')
   const [messages, setMessages] = useState(initialMessages)
   const messagesContainerRef = useRef(null)
-  const nextId = useRef(3)
   const resolvedTransactions = useRef(new Set())
   const recognitionRef = useRef(null)
   const noticeTimeoutRef = useRef(null)
+  const messageWrites = useRef(Promise.resolve())
 
   const SpeechRecognition =
     typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
@@ -248,10 +249,40 @@ function App() {
         setNotice('Could not load transactions from the database.')
       })
 
+    getMessages()
+      .then((storedMessages) => {
+        if (!active || !storedMessages.length) return
+        const initialIds = new Set(initialMessages.map(({ id }) => id))
+        setMessages((current) => {
+          const currentMessages = current.filter((message) => !initialIds.has(message.id))
+          const knownIds = new Set(storedMessages.map(({ id }) => id))
+          return [
+            ...storedMessages,
+            ...currentMessages.filter((message) => !knownIds.has(message.id)),
+          ]
+        })
+      })
+      .catch((error) => {
+        if (!active) return
+        console.error('Failed to load conversation history:', error)
+        setNotice('Could not load conversation history from the database.')
+      })
+
     return () => {
       active = false
     }
   }, [])
+
+  function queueMessageWrite(write, failureMessage) {
+    messageWrites.current = messageWrites.current
+      .then(write)
+      .catch((error) => {
+        console.error('Failed to persist conversation:', error)
+        setNotice(failureMessage)
+        window.clearTimeout(noticeTimeoutRef.current)
+        noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+      })
+  }
 
   useEffect(() => {
     const messagesContainer = messagesContainerRef.current
@@ -260,12 +291,16 @@ function App() {
 
   function addAssistantMessage(message) {
     const assistantMessage = {
-      id: nextId.current++,
+      id: window.crypto.randomUUID(),
       role: 'assistant',
       time: new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }),
       ...message,
     }
     setMessages((current) => [...current, assistantMessage])
+    queueMessageWrite(
+      () => saveMessages([assistantMessage]),
+      'Could not save this message to conversation history.',
+    )
     speakResponse(assistantMessage)
   }
 
@@ -302,18 +337,22 @@ function App() {
   function sendMessage(text) {
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
     const parsed = parseMessage(text, ledger, transactions)
-    if (parsed.contact) setActiveContact(parsed.contact)
-    setMessages((current) => [
-      ...current,
-      { id: nextId.current++, role: 'user', text, time },
+    const conversationMessages = [
+      { id: window.crypto.randomUUID(), role: 'user', text, time },
       {
-        id: nextId.current++,
+        id: window.crypto.randomUUID(),
         role: 'assistant',
         time,
         ...parsed,
         kind: parsed.kind,
       },
-    ])
+    ]
+    if (parsed.contact) setActiveContact(parsed.contact)
+    setMessages((current) => [...current, ...conversationMessages])
+    queueMessageWrite(
+      () => saveMessages(conversationMessages),
+      'Could not save this message to conversation history.',
+    )
     speakResponse(parsed)
   }
 
@@ -349,6 +388,15 @@ function App() {
         ? { ...message, amount: appliedAmount, ignoredAmount, status: 'confirmed' }
         : message,
     ))
+    queueMessageWrite(
+      () => updateMessage({
+        ...transaction,
+        amount: appliedAmount,
+        ignoredAmount,
+        status: 'confirmed',
+      }),
+      'Could not update the saved conversation.',
+    )
 
     let updatedBalance
     try {
@@ -377,9 +425,16 @@ function App() {
   function cancelEntry(id) {
     if (resolvedTransactions.current.has(id)) return
     resolvedTransactions.current.add(id)
+    const transaction = messages.find((message) => message.id === id)
     setMessages((current) => current.map((message) =>
       message.id === id ? { ...message, status: 'cancelled' } : message,
     ))
+    if (transaction) {
+      queueMessageWrite(
+        () => updateMessage({ ...transaction, status: 'cancelled' }),
+        'Could not update the saved conversation.',
+      )
+    }
     addAssistantMessage({ text: 'Theek hai, entry nahi ki.', kind: 'reply' })
   }
 
@@ -396,7 +451,10 @@ function App() {
     window.clearTimeout(noticeTimeoutRef.current)
     window.speechSynthesis?.cancel()
     resolvedTransactions.current.clear()
-    nextId.current = 3
+    queueMessageWrite(
+      () => clearMessages(),
+      'Could not clear the saved conversation.',
+    )
     Promise.all([getTransactions(), loadLedger()])
       .then(([storedTransactions, storedLedger]) => {
         setTransactions(storedTransactions)
