@@ -24,3 +24,9 @@ test('matches normalized names within Hindi transaction phrases', () => {
 test('does not match partial Roman names', () => {
   assert.equal(getContactName('Rameshwar'), undefined)
 })
+
+test('matches customers supplied by the database', () => {
+  const customers = [{ name: 'Nisha Sharma' }]
+
+  assert.equal(getContactName('Nisha Sharma ne 500 udhaar liye', customers), 'Nisha Sharma')
+})

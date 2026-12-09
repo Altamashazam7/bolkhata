@@ -19,10 +19,10 @@ function containsName(textTokens, name) {
   )
 }
 
-export function getContactName(text) {
+export function getContactName(text, contacts = contactDetails) {
   const textTokens = normalizeName(text).split(' ').filter(Boolean)
 
-  return contactDetails.find(({ name, aliases }) =>
+  return contacts.find(({ name, aliases = [] }) =>
     [name, ...aliases].some((alias) => containsName(textTokens, alias)),
   )?.name
 }

@@ -21,7 +21,7 @@ function containsPhrase(text, phrase) {
   )
 }
 
-export function parseMessage(text, ledger, transactions) {
+export function parseMessage(text, ledger, transactions, contacts) {
   const normalized = text.toLocaleLowerCase()
   const normalizedCommand = normalizeName(text)
   const summaryPhrases = ['आज का हिसाब', 'aaj ka hisaab', 'aaj ka hisab', "today's summary"]
@@ -52,7 +52,7 @@ export function parseMessage(text, ledger, transactions) {
     }
   }
 
-  const contact = getContactName(text)
+  const contact = getContactName(text, contacts)
   if (!contact) {
     return {
       kind: 'reply',

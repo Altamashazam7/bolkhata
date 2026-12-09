@@ -39,6 +39,23 @@ test('parses Hindi balance question like its Roman spelling', () => {
   assert.deepEqual(parseMessage('Ramesh ka kitna baaki hai', ledger, []), expected)
 })
 
+test('parses entries for dynamically loaded customers', () => {
+  assert.deepEqual(
+    parseMessage(
+      'Nisha Sharma ne 500 udhaar liye',
+      { 'Nisha Sharma': 0 },
+      [],
+      [{ name: 'Nisha Sharma' }],
+    ),
+    {
+      kind: 'confirmation',
+      contact: 'Nisha Sharma',
+      amount: 500,
+      transactionType: 'loan',
+    },
+  )
+})
+
 test('daily summary commands always return the summary card data', () => {
   const commands = [
     'आज का हिसाब',

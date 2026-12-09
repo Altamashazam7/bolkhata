@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { parseMessage, formatRupees } from './messageParser'
 import { contactDetails, normalizeName } from './contactMatching'
 import { createSpeechFriendlyText } from './speechText'
-import { getCustomers } from './services/customerService.js'
+import {
+  archiveCustomer,
+  createCustomer,
+  getCustomers,
+  updateCustomer,
+} from './services/customerService.js'
 import { getCustomerBalance } from './services/balanceService.js'
 import { clearMessages, getMessages, saveMessages, updateMessage } from './services/messageService.js'
 import { createTransaction, getTransactions } from './services/transactionService.js'
@@ -10,15 +15,22 @@ import './App.css'
 
 const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
 
-async function loadLedger() {
-  const customers = await getCustomers()
-  const balances = await Promise.all(contactDetails.map(async ({ name }) => {
-    const customer = customers.find((entry) => entry.name === name)
-    if (!customer) throw new Error(`Customer not found in the database: ${name}`)
-    return [name, await getCustomerBalance(customer.id)]
-  }))
+async function loadLedger(customers) {
+  const activeCustomers = customers.filter((customer) => !customer.archived)
+  const balances = await Promise.all(activeCustomers.map(async (customer) => [
+    customer.name,
+    await getCustomerBalance(customer.id),
+  ]))
 
   return { ...initialLedger, ...Object.fromEntries(balances) }
+}
+
+function getCustomerPresentation(name) {
+  return contactDetails.find((contact) => contact.name === name) ?? {
+    initials: name?.trim().charAt(0).toUpperCase() || '?',
+    color: 'mint',
+    note: 'Customer',
+  }
 }
 
 const initialMessages = [
@@ -218,13 +230,130 @@ function Composer({ draft, setDraft, onSend, onVoice, listening, voiceAvailable 
   )
 }
 
+function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
+  const { mode, customer } = dialog
+  const [name, setName] = useState(customer?.name ?? '')
+  const [phone, setPhone] = useState(customer?.phone ?? '')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const isArchive = mode === 'archive'
+
+  async function submit(event) {
+    event.preventDefault()
+    setError('')
+    if (!isArchive && !name.trim()) {
+      setError('Please enter a customer name.')
+      return
+    }
+    setSaving(true)
+    try {
+      if (isArchive) {
+        await onArchive(customer)
+      } else {
+        await onSave({ id: customer?.id, name: name.trim(), phone: phone.trim() || null })
+      }
+      onClose()
+    } catch (saveError) {
+      setError(saveError.message || 'Could not save this customer. Please try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const title = isArchive ? 'Archive customer' : mode === 'edit' ? 'Edit customer' : 'Add customer'
+
+  return (
+    <div
+      className="customer-dialog-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose()
+      }}
+    >
+      <section
+        className="customer-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="customer-dialog-title"
+      >
+        <div className="customer-dialog-heading">
+          <h2 id="customer-dialog-title">{title}</h2>
+          <button
+            type="button"
+            className="customer-dialog-close"
+            aria-label="Close"
+            onClick={onClose}
+            disabled={saving}
+          >
+            ×
+          </button>
+        </div>
+        {isArchive ? (
+          <form onSubmit={submit}>
+            <p className="customer-dialog-copy">
+              Archive {customer.name}? They will be removed from your chats, but their transactions will remain saved.
+            </p>
+            {error && <p className="customer-dialog-error" role="alert">{error}</p>}
+            <div className="customer-dialog-actions">
+              <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
+                Cancel
+              </button>
+              <button type="submit" className="customer-danger" disabled={saving}>
+                {saving ? 'Archiving…' : 'Archive customer'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={submit}>
+            <label className="customer-field">
+              <span>Name <span aria-hidden="true">*</span></span>
+              <input
+                autoFocus
+                aria-required="true"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Customer name"
+                maxLength={100}
+              />
+            </label>
+            <label className="customer-field">
+              <span>Phone <span className="customer-optional">(optional)</span></span>
+              <input
+                type="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                placeholder="Phone number"
+                maxLength={32}
+              />
+            </label>
+            {error && <p className="customer-dialog-error" role="alert">{error}</p>}
+            <div className="customer-dialog-actions">
+              <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
+                Cancel
+              </button>
+              <button type="submit" className="customer-primary" disabled={saving}>
+                {saving ? 'Saving…' : mode === 'edit' ? 'Save changes' : 'Add customer'}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+    </div>
+  )
+}
+
 function App() {
   const [ledger, setLedger] = useState(initialLedger)
   const [transactions, setTransactions] = useState([])
+  const [customers, setCustomers] = useState([])
+  const [allCustomers, setAllCustomers] = useState([])
   const [draft, setDraft] = useState('')
   const [activeContact, setActiveContact] = useState('Ramesh')
   const [listening, setListening] = useState(false)
   const [notice, setNotice] = useState('')
+  const [customerDialog, setCustomerDialog] = useState(null)
+  const [customerMenuId, setCustomerMenuId] = useState(null)
+  const [mobileCustomerMenuOpen, setMobileCustomerMenuOpen] = useState(false)
   const [messages, setMessages] = useState(initialMessages)
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
@@ -234,14 +363,27 @@ function App() {
 
   const SpeechRecognition =
     typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
+  const parserContacts = customers.map((customer) => ({
+    ...customer,
+    aliases: contactDetails.find((contact) => contact.name === customer.name)?.aliases ?? [],
+  }))
 
   useEffect(() => {
     let active = true
-    Promise.all([getTransactions(), loadLedger()])
-      .then(([storedTransactions, storedLedger]) => {
+    Promise.all([getTransactions(), getCustomers()])
+      .then(async ([storedTransactions, storedCustomers]) => {
         if (!active) return
+        const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
+        const storedLedger = await loadLedger(activeCustomers)
         setTransactions(storedTransactions)
+        setAllCustomers(storedCustomers)
+        setCustomers(activeCustomers)
         setLedger(storedLedger)
+        setActiveContact((current) =>
+          activeCustomers.some((customer) => customer.name === current)
+            ? current
+            : activeCustomers[0]?.name ?? '',
+        )
       })
       .catch((error) => {
         if (!active) return
@@ -334,9 +476,103 @@ function App() {
     window.speechSynthesis.speak(utterance)
   }
 
+  async function saveCustomer({ id, name, phone }) {
+    const trimmedName = name.trim()
+    if (!trimmedName) throw new Error('Name is required.')
+
+    const duplicate = allCustomers.some((customer) =>
+      customer.id !== id && normalizeName(customer.name) === normalizeName(trimmedName),
+    )
+    if (duplicate) throw new Error('A customer with this name already exists.')
+
+    let savedCustomer
+    try {
+      savedCustomer = id
+        ? await updateCustomer(id, { name: trimmedName, phone })
+        : await createCustomer({ name: trimmedName, phone })
+    } catch (error) {
+      if (error?.code === '23505' || /duplicate key/i.test(error?.message ?? '')) {
+        throw new Error('A customer with this name already exists.')
+      }
+      console.error('Failed to save customer:', error)
+      throw new Error('Could not save this customer. Please try again.')
+    }
+
+    setAllCustomers((current) => id
+      ? current.map((customer) => customer.id === id ? savedCustomer : customer)
+      : [...current, savedCustomer])
+
+    if (!id) {
+      setCustomers((current) => [...current, savedCustomer])
+      setLedger((current) => ({ ...current, [savedCustomer.name]: 0 }))
+      setActiveContact(savedCustomer.name)
+      return
+    }
+
+    const previousCustomer = allCustomers.find((customer) => customer.id === id)
+    if (!previousCustomer) return
+
+    const previousName = previousCustomer.name
+    setCustomers((current) => current.map((customer) =>
+      customer.id === id ? savedCustomer : customer,
+    ))
+    if (previousName !== savedCustomer.name) {
+      setLedger((current) => {
+        const updated = { ...current, [savedCustomer.name]: current[previousName] ?? 0 }
+        delete updated[previousName]
+        return updated
+      })
+      setTransactions((current) => current.map((transaction) =>
+        transaction.contact === previousName
+          ? { ...transaction, contact: savedCustomer.name }
+          : transaction,
+      ))
+      if (activeContact === previousName) setActiveContact(savedCustomer.name)
+      messages
+        .filter((message) =>
+          message.kind === 'confirmation' &&
+          message.status === undefined &&
+          message.contact === previousName,
+        )
+        .forEach((message) => {
+          queueMessageWrite(
+            () => updateMessage({ ...message, contact: savedCustomer.name }),
+            'Could not update the saved conversation.',
+          )
+        })
+      setMessages((current) => current.map((message) =>
+        message.kind === 'confirmation' &&
+        message.status === undefined &&
+        message.contact === previousName
+          ? { ...message, contact: savedCustomer.name }
+          : message,
+      ))
+    }
+  }
+
+  async function archiveSelectedCustomer(customer) {
+    let archivedCustomer
+    try {
+      archivedCustomer = await archiveCustomer(customer.id)
+    } catch (error) {
+      console.error('Failed to archive customer:', error)
+      throw new Error('Could not archive this customer. Please try again.')
+    }
+
+    setAllCustomers((current) => current.map((entry) =>
+      entry.id === customer.id ? archivedCustomer : entry,
+    ))
+    const remainingCustomers = customers.filter((entry) => entry.id !== customer.id)
+    setCustomers(remainingCustomers)
+    setCustomerMenuId(null)
+    if (activeContact === customer.name) {
+      setActiveContact(remainingCustomers[0]?.name ?? '')
+    }
+  }
+
   function sendMessage(text) {
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
-    const parsed = parseMessage(text, ledger, transactions)
+    const parsed = parseMessage(text, ledger, transactions, parserContacts)
     const conversationMessages = [
       { id: window.crypto.randomUUID(), role: 'user', text, time },
       {
@@ -455,10 +691,19 @@ function App() {
       () => clearMessages(),
       'Could not clear the saved conversation.',
     )
-    Promise.all([getTransactions(), loadLedger()])
-      .then(([storedTransactions, storedLedger]) => {
+    Promise.all([getTransactions(), getCustomers()])
+      .then(async ([storedTransactions, storedCustomers]) => {
+        const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
+        const storedLedger = await loadLedger(activeCustomers)
         setTransactions(storedTransactions)
+        setAllCustomers(storedCustomers)
+        setCustomers(activeCustomers)
         setLedger(storedLedger)
+        setActiveContact((current) =>
+          activeCustomers.some((customer) => customer.name === current)
+            ? current
+            : activeCustomers[0]?.name ?? '',
+        )
       })
       .catch((error) => {
         console.error('Failed to reload transactions:', error)
@@ -525,6 +770,9 @@ function App() {
     recognition.start()
   }
 
+  const activePresentation = getCustomerPresentation(activeContact)
+  const activeCustomer = customers.find((customer) => customer.name === activeContact)
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -544,34 +792,86 @@ function App() {
         <section className="ledger-overview">
           <div className="overview-copy">
             <span className="eyebrow">TOTAL TO COLLECT</span>
-            <strong>{formatRupees(Object.values(ledger).reduce((sum, amount) => sum + amount, 0))}</strong>
-            <span className="overview-caption"><span className="status-dot" /> Across 3 people</span>
+            <strong>{formatRupees(customers.reduce((sum, customer) => sum + (ledger[customer.name] ?? 0), 0))}</strong>
+            <span className="overview-caption"><span className="status-dot" /> Across {customers.length} people</span>
           </div>
           <div className="overview-icon"><Icon name="book" size={21} /></div>
         </section>
 
         <div className="contact-heading">
           <span>YOUR CHATS</span>
-          <UnavailableButton label="Add contact" className="add-contact" tooltipBelow>
+          <button
+            type="button"
+            className="add-contact"
+            aria-label="Add customer"
+            title="Add customer"
+            onClick={() => {
+              setCustomerMenuId(null)
+              setMobileCustomerMenuOpen(false)
+              setCustomerDialog({ mode: 'create', customer: null })
+            }}
+          >
             <Icon name="plus" size={17} />
-          </UnavailableButton>
+          </button>
         </div>
         <nav className="contact-list" aria-label="Chats">
-          {contactDetails.map(({ name, initials, color, note }) => (
-            <button
-              type="button"
-              className={`contact-item ${activeContact === name ? 'contact-active' : ''}`}
-              key={name}
-              onClick={() => setActiveContact(name)}
-            >
-              <Avatar initials={initials} color={color} />
-              <span className="contact-copy">
-                <span className="contact-name">{name}</span>
-                <span className="contact-note">{note}</span>
-              </span>
-              <span className="contact-amount">{formatRupees(ledger[name])}</span>
-            </button>
-          ))}
+          {customers.map((customer) => {
+            const presentation = getCustomerPresentation(customer.name)
+            return (
+              <div className="customer-entry" key={customer.id}>
+                <button
+                  type="button"
+                  className={`contact-item ${activeContact === customer.name ? 'contact-active' : ''}`}
+                  onClick={() => {
+                    setActiveContact(customer.name)
+                    setCustomerMenuId(null)
+                  }}
+                >
+                  <Avatar initials={presentation.initials} color={presentation.color} />
+                  <span className="contact-copy">
+                    <span className="contact-name">{customer.name}</span>
+                    <span className="contact-note">{customer.phone || presentation.note}</span>
+                  </span>
+                  <span className="contact-amount">{formatRupees(ledger[customer.name] ?? 0)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="customer-menu-toggle"
+                  aria-label={`Manage ${customer.name}`}
+                  aria-expanded={customerMenuId === customer.id}
+                  onClick={() => setCustomerMenuId((current) =>
+                    current === customer.id ? null : customer.id,
+                  )}
+                >
+                  <Icon name="more" size={17} />
+                </button>
+                {customerMenuId === customer.id && (
+                  <div className="customer-menu" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCustomerMenuId(null)
+                        setCustomerDialog({ mode: 'edit', customer })
+                      }}
+                    >
+                      Edit customer
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCustomerMenuId(null)
+                        setCustomerDialog({ mode: 'archive', customer })
+                      }}
+                    >
+                      Archive customer
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </nav>
 
         <footer className="sidebar-footer">
@@ -586,12 +886,9 @@ function App() {
       <section className="chat-panel" aria-label="BolKhata conversation">
         <header className="chat-header">
           <div className="mobile-brand"><div className="brand-mark"><Icon name="book" size={18} /></div>bol<span>khata</span></div>
-          <Avatar
-            initials={contactDetails.find((contact) => contact.name === activeContact).initials}
-            color={contactDetails.find((contact) => contact.name === activeContact).color}
-          />
+          <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
-            <strong>{activeContact}</strong>
+            <strong>{activeContact || 'No customers'}</strong>
             <span><span className="status-dot" /> Your khata conversation</span>
           </div>
           <button className="reset-button" type="button" aria-label="Demo Reset" onClick={resetDemo}>
@@ -606,14 +903,53 @@ function App() {
           >
             <Icon name="search" size={20} />
           </UnavailableButton>
-          <UnavailableButton
-            label="More options"
-            className="icon-button mobile-menu"
-            wrapperClassName="mobile-menu-control"
-            tooltipBelow
-          >
-            <Icon name="more" size={20} />
-          </UnavailableButton>
+          <div className="mobile-customer-control">
+            <button
+              type="button"
+              className="icon-button mobile-menu"
+              aria-label="Customer options"
+              aria-expanded={mobileCustomerMenuOpen}
+              onClick={() => setMobileCustomerMenuOpen((current) => !current)}
+            >
+              <Icon name="more" size={20} />
+            </button>
+            {mobileCustomerMenuOpen && (
+              <div className="customer-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileCustomerMenuOpen(false)
+                    setCustomerDialog({ mode: 'create', customer: null })
+                  }}
+                >
+                  Add customer
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!activeCustomer}
+                  onClick={() => {
+                    setMobileCustomerMenuOpen(false)
+                    setCustomerDialog({ mode: 'edit', customer: activeCustomer })
+                  }}
+                >
+                  Edit customer
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!activeCustomer}
+                  onClick={() => {
+                    setMobileCustomerMenuOpen(false)
+                    setCustomerDialog({ mode: 'archive', customer: activeCustomer })
+                  }}
+                >
+                  Archive customer
+                </button>
+              </div>
+            )}
+          </div>
           <div className="chat-date">TODAY</div>
         </header>
 
@@ -643,6 +979,15 @@ function App() {
         />
         <div className="bottom-caption">A little clarity for every udhaar.</div>
       </section>
+      {customerDialog && (
+        <CustomerDialog
+          key={`${customerDialog.mode}-${customerDialog.customer?.id ?? 'new'}`}
+          dialog={customerDialog}
+          onClose={() => setCustomerDialog(null)}
+          onSave={saveCustomer}
+          onArchive={archiveSelectedCustomer}
+        />
+      )}
     </main>
   )
 }

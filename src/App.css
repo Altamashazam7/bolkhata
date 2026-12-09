@@ -201,9 +201,80 @@
 
 .contact-list {
   display: flex;
+  min-height: 0;
+  flex: 1;
   flex-direction: column;
   gap: 3px;
+  overflow-y: auto;
   padding: 0 10px;
+}
+
+.customer-entry {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.customer-entry .contact-item {
+  width: auto;
+  flex: 1;
+}
+
+.customer-menu-toggle {
+  width: 30px;
+  height: 38px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #78877c;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.customer-menu-toggle:hover,
+.customer-menu-toggle[aria-expanded='true'] {
+  color: var(--green);
+  background: #edf7f0;
+}
+
+.customer-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% - 3px);
+  right: 8px;
+  min-width: 160px;
+  padding: 5px;
+  background: #fff;
+  border: 1px solid #e6ece7;
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgb(21 59 38 / 14%);
+}
+
+.customer-menu button {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  color: #34443a;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.customer-menu button:hover:not(:disabled) {
+  background: #f0f7f2;
+}
+
+.customer-menu button:disabled {
+  color: #a1aaa3;
+  cursor: not-allowed;
 }
 
 .contact-item {
@@ -360,6 +431,11 @@
   padding: 0 24px;
   background: #fff;
   border-bottom: 1px solid #edf0ed;
+}
+
+.mobile-customer-control {
+  position: relative;
+  display: none;
 }
 
 .chat-contact {
@@ -794,6 +870,147 @@
   text-align: center;
 }
 
+.customer-dialog-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(25 42 32 / 42%);
+}
+
+.customer-dialog {
+  width: min(420px, 100%);
+  padding: 23px;
+  background: #fff;
+  border: 1px solid #e8eee8;
+  border-radius: 16px;
+  box-shadow: 0 24px 70px rgb(21 59 38 / 22%);
+}
+
+.customer-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.customer-dialog-heading h2 {
+  margin: 0;
+  color: #293a30;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.customer-dialog-close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #718076;
+  background: #f4f7f4;
+  border: 0;
+  border-radius: 8px;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.customer-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.customer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #46564b;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.customer-field input {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  color: #293a30;
+  background: #fbfcfb;
+  border: 1px solid #dfe7e0;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 400;
+}
+
+.customer-field input:focus {
+  outline: 2px solid rgb(39 163 109 / 22%);
+  border-color: var(--green);
+}
+
+.customer-field > span > span[aria-hidden='true'] {
+  color: #c45050;
+}
+
+.customer-optional {
+  color: #89968d;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.customer-dialog-copy {
+  margin: 0;
+  color: #637168;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.customer-dialog-error {
+  margin: 0;
+  color: #a33d3d;
+  font-size: 12px;
+}
+
+.customer-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 5px;
+}
+
+.customer-dialog-actions button {
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.customer-dialog-actions button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.customer-secondary {
+  color: #56665b;
+  background: #f4f7f4;
+  border-color: #e2e9e3 !important;
+}
+
+.customer-primary {
+  color: #fff;
+  background: var(--green);
+}
+
+.customer-danger {
+  color: #fff;
+  background: #b74949;
+}
+
 .bottom-caption {
   flex: 0 0 auto;
   padding: 0 0 10px;
@@ -873,8 +1090,8 @@
     display: none;
   }
 
-  .mobile-menu-control {
-    display: inline-flex;
+  .mobile-customer-control {
+    display: block;
   }
 
   .mobile-menu {
