@@ -74,8 +74,12 @@ export function parseMessage(text, ledger, transactions, contacts) {
 
   const amountMatch = text.match(/(?:₹\s*|rs\.?\s*|inr\s*)?(\d[\d,]*)/i)
   const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0
-  const isLending = /(liya|liye|lia|borrowed|udhaar li|karz li|took|उधार लिए)/i.test(normalized)
-  const isRepayment = /(wapas|chuka|lota|paid back|repaid|returned|jama kiya|जमा किए)/i.test(normalized)
+  const isLending =
+    /(liya|liye|lia|borrowed|udhaar li|karz li|took|udhaar karaya|udhaar karwaya|उधार लिए|उधार लिया|उधार ली|उधार कराया|उधार करवाया)/i
+      .test(normalized)
+  const isRepayment =
+    /(wapas|chuka|lota|paid back|repaid|returned|jama kiya|jama karaya|jama karwaya|jama kar diya|jama hua|जमा किए|जमा किया|जमा कराया|जमा करवाया|जमा कर दिया|जमा हुआ)/i
+      .test(normalized)
   const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
 
   if (!amount || !Number.isSafeInteger(amount) || transactionType === 'unknown') {

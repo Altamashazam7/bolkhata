@@ -30,3 +30,9 @@ test('matches customers supplied by the database', () => {
 
   assert.equal(getContactName('Nisha Sharma ne 500 udhaar liye', customers), 'Nisha Sharma')
 })
+
+test('matches a database customer name spoken in Hindi script', () => {
+  const customers = [{ name: 'Amit' }]
+
+  assert.equal(getContactName('अमित ने 1000 उधार लिया', customers), 'Amit')
+})

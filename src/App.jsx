@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { parseMessage, formatRupees } from './messageParser'
 import { contactDetails, normalizeName } from './contactMatching'
 import { createSpeechFriendlyText } from './speechText'
@@ -361,15 +361,23 @@ function App() {
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
   const recognitionRef = useRef(null)
+  const parserContactsRef = useRef([])
   const noticeTimeoutRef = useRef(null)
   const messageWrites = useRef(Promise.resolve())
 
   const SpeechRecognition =
     typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
-  const parserContacts = customers.map((customer) => ({
-    ...customer,
-    aliases: contactDetails.find((contact) => contact.name === customer.name)?.aliases ?? [],
-  }))
+  const parserContacts = useMemo(
+    () => customers.map((customer) => ({
+      ...customer,
+      aliases: contactDetails.find((contact) => contact.name === customer.name)?.aliases ?? [],
+    })),
+    [customers],
+  )
+
+  useLayoutEffect(() => {
+    parserContactsRef.current = parserContacts
+  }, [parserContacts])
 
   useEffect(() => {
     let active = true
@@ -592,7 +600,7 @@ function App() {
 
   function sendMessage(text) {
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
-    const parsed = parseMessage(text, ledger, transactions, parserContacts)
+    const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current)
     const conversationMessages = [
       { id: window.crypto.randomUUID(), role: 'user', text, time },
       {
