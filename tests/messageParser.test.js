@@ -87,6 +87,24 @@ test('parses entries for dynamically loaded customers', () => {
   )
 })
 
+test('parses integer and decimal amounts with optional negative signs', () => {
+  const expectedAmounts = [
+    ['Ramesh ne 100 udhaar liye', 100],
+    ['Ramesh ne 100.5 udhaar liye', 100.5],
+    ['Ramesh ne 100.50 udhaar liye', 100.5],
+    ['Ramesh ne -100 udhaar liye', -100],
+  ]
+
+  for (const [phrase, amount] of expectedAmounts) {
+    assert.deepEqual(parseMessage(phrase, ledger, []), {
+      kind: 'confirmation',
+      contact: 'Ramesh',
+      amount,
+      transactionType: 'loan',
+    }, phrase)
+  }
+})
+
 test('parses Hindi and Roman voice transcripts for a new single-name customer', () => {
   const liveCustomers = [{ id: 'customer-amit', name: 'Amit', archived: false }]
   const parserContacts = liveCustomers

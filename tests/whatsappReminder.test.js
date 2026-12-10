@@ -22,3 +22,15 @@ test('creates a WhatsApp reminder link with the required message', () => {
 test('returns no link when a phone number contains no digits', () => {
   assert.equal(createWhatsAppReminderUrl('  + - ', 'Ramesh', 0), null)
 })
+
+test('prepends 91 to a 10-digit phone number', () => {
+  const link = createWhatsAppReminderUrl('9876543210', 'Ramesh', 1200)
+  const url = new URL(link)
+
+  assert.equal(url.pathname, '/919876543210')
+})
+
+test('does not create a reminder when balance is zero or negative', () => {
+  assert.equal(createWhatsAppReminderUrl('9876543210', 'Ramesh', 0), null)
+  assert.equal(createWhatsAppReminderUrl('9876543210', 'Ramesh', -250), null)
+})

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase'
+import { getAuthenticatedUserId } from '../lib/currentUser.js'
 
 export const customerRepository = {
   async getAll() {
@@ -13,9 +14,10 @@ export const customerRepository = {
   },
 
   async create({ name, phone }) {
+    const userId = await getAuthenticatedUserId()
     const { data, error } = await supabase
       .from('customers')
-      .insert({ name, phone })
+      .insert({ name, phone, user_id: userId })
       .select('*')
       .single()
 

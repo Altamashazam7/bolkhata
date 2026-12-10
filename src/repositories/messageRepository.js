@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase.js'
+import { getAuthenticatedUserId } from '../lib/currentUser.js'
 
 function mapMessage(row) {
   return {
@@ -44,9 +45,13 @@ export const messageRepository = {
   async createMany(messages) {
     if (!messages.length) return
 
+    const userId = await getAuthenticatedUserId()
     const { error } = await supabase
       .from('messages')
-      .insert(messages.map(toMessageRow))
+      .insert(messages.map((message) => ({
+        ...toMessageRow(message),
+        user_id: userId,
+      })))
 
     if (error) throw error
   },

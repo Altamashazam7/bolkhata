@@ -4,7 +4,7 @@
 
 BolKhata is a mobile-first bookkeeping assistant designed around the way many shopkeepers already talk about credit: **udhaar** and **jama**. Record a transaction in Hindi, review it before saving, and ask for a balance or a quick summary—all through a familiar chat interface.
 
-> **Hackathon demo:** BolKhata uses Supabase to persist customers, transactions, balances derived from transactions, and conversation history. Authentication is not currently implemented.
+BolKhata uses Supabase Auth and row-level security to keep each shop's customers, transactions, and conversation history private.
 
 ## The problem
 
@@ -21,6 +21,8 @@ BolKhata turns everyday Hindi bookkeeping phrases into a proposed ledger entry. 
 - **Udhaar and jama tracking:** Propose loans and repayments with a confirmation card; only **Haan** changes the ledger.
 - **Balance queries:** Ask a question such as `Ramesh ka kitna baaki hai?`.
 - **Daily summaries:** Ask `Aaj ka hisaab` to review confirmed transactions from the current day.
+- **Account and shop setup:** Create an account, log in, recover a password, and add shop and owner details.
+- **Private ledgers:** Each authenticated account can access only its own customers, transactions, messages, and shop profile.
 - **Demo reset:** Restore the sample balances and clear the current demo conversation and transactions.
 - **Responsive chat UI:** A WhatsApp-inspired interface designed mobile-first, with a contacts ledger on wider screens.
 
@@ -59,7 +61,9 @@ npm ci
 
 ## Local development
 
-Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the connected Supabase project. Apply the SQL migration in `supabase/migrations` before starting the app; it creates the messages table and its access policy.
+Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the connected Supabase project. Apply all SQL migrations in `supabase/migrations` in filename order before deploying the app. The auth and RLS migration assigns existing unowned rows to the configured legacy owner and requires that Supabase Auth user to exist first.
+
+In Supabase Authentication URL Configuration, allow the local app origin (`http://localhost:5173`) and the production Vercel origin. Configure email delivery and confirmation settings for account verification and password-reset links.
 
 ```sh
 npm run dev
@@ -131,4 +135,4 @@ See today's confirmed entries and udhaar and jama totals. **Demo Reset** restore
 
 BolKhata is built as a focused hackathon demo of a conversational interface for a practical, everyday bookkeeping task. The prototype prioritizes a fast mobile workflow, Hindi-first voice interaction, explicit confirmation before ledger changes, and a resettable dataset that makes judging and live demos straightforward.
 
-**Current scope:** Customers, transactions, and conversation messages persist in Supabase. The app loads the latest 100 messages on startup. Authentication and per-user data isolation are not implemented.
+**Current scope:** Customers, transactions, and conversation messages persist in Supabase and are scoped by the signed-in user. The app loads the latest 100 messages on startup. Shop setup stores the shop name, owner name, phone, and UPI ID.

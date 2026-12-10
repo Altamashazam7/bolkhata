@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase'
+import { getAuthenticatedUserId } from '../lib/currentUser.js'
 
 const transactionSelection = 'id, customer_id, type, amount, created_at, customers(name)'
 
@@ -57,6 +58,7 @@ export const transactionRepository = {
 
     if (!type) throw new Error(`Unsupported transaction type: ${transactionType}`)
 
+    const userId = await getAuthenticatedUserId()
     const { data: customer, error: customerError } = await supabase
       .from('customers')
       .select('id')
@@ -67,7 +69,7 @@ export const transactionRepository = {
 
     const { data, error } = await supabase
       .from('transactions')
-      .insert({ customer_id: customer.id, type, amount })
+      .insert({ customer_id: customer.id, type, amount, user_id: userId })
       .select(transactionSelection)
       .single()
 

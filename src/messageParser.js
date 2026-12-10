@@ -4,6 +4,18 @@ export function formatRupees(amount) {
   return `₹${amount.toLocaleString('en-IN')}`
 }
 
+export function parseAmount(text) {
+  const amountMatch = text.match(/(?:₹\s*|rs\.?\s*|inr\s*)?(-?\d[\d,]*(?:\.\d+)?)/i)
+  if (!amountMatch) return null
+
+  const amount = Number(amountMatch[1].replace(/,/g, ''))
+  if (!Number.isFinite(amount) || Math.abs(amount) > Number.MAX_SAFE_INTEGER) {
+    return null
+  }
+
+  return amount
+}
+
 function getTodayTransactions(transactions) {
   const today = new Date()
   return transactions.filter((transaction) => {
@@ -72,8 +84,7 @@ export function parseMessage(text, ledger, transactions, contacts) {
     }
   }
 
-  const amountMatch = text.match(/(?:₹\s*|rs\.?\s*|inr\s*)?(\d[\d,]*)/i)
-  const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0
+  const amount = parseAmount(text)
   const isLending =
     /(liya|liye|lia|borrowed|udhaar li|karz li|took|udhaar karaya|udhaar karwaya|उधार लिए|उधार लिया|उधार ली|उधार कराया|उधार करवाया)/i
       .test(normalized)
@@ -82,7 +93,7 @@ export function parseMessage(text, ledger, transactions, contacts) {
       .test(normalized)
   const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
 
-  if (!amount || !Number.isSafeInteger(amount) || transactionType === 'unknown') {
+  if (amount === null || amount === 0 || transactionType === 'unknown') {
     return {
       kind: 'reply',
       text: 'Tell me who and how much, like “Ramesh ne 500 udhaar liye”.',

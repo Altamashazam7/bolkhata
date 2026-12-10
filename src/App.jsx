@@ -11,6 +11,14 @@ import {
 import { getCustomerBalance } from './services/balanceService.js'
 import { clearMessages, getMessages, saveMessages, updateMessage } from './services/messageService.js'
 import { createTransaction, getTransactions } from './services/transactionService.js'
+import { getAuthSession, logout, subscribeToAuthChanges } from './services/authService.js'
+import { getShopProfile } from './services/shopProfileService.js'
+import {
+  AccountErrorScreen,
+  AuthScreen,
+  LoadingScreen,
+  ShopProfileScreen,
+} from './components/AccountScreens.jsx'
 import { createWhatsAppReminderUrl } from './whatsappReminder.js'
 import './App.css'
 
@@ -345,6 +353,17 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
 }
 
 function App() {
+  const [authUser, setAuthUser] = useState(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [authLoadError, setAuthLoadError] = useState('')
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false)
+  const [shopProfile, setShopProfile] = useState(null)
+  const [shopProfileUserId, setShopProfileUserId] = useState(null)
+  const [shopProfileError, setShopProfileError] = useState('')
+  const [shopProfileReload, setShopProfileReload] = useState(0)
+  const [dataOwnerUserId, setDataOwnerUserId] = useState(null)
+  const [dataLoadError, setDataLoadError] = useState('')
+  const [dataReload, setDataReload] = useState(0)
   const [ledger, setLedger] = useState(initialLedger)
   const [transactions, setTransactions] = useState([])
   const [customers, setCustomers] = useState([])
@@ -364,6 +383,56 @@ function App() {
   const parserContactsRef = useRef([])
   const noticeTimeoutRef = useRef(null)
   const messageWrites = useRef(Promise.resolve())
+  const authUserIdRef = useRef(null)
+
+  useEffect(() => {
+    let active = true
+    const applyAuthUser = (user) => {
+      const userId = user?.id ?? null
+      if (authUserIdRef.current !== userId) {
+        authUserIdRef.current = userId
+        setShopProfile(null)
+        setShopProfileUserId(null)
+        setShopProfileError('')
+        setTransactions([])
+        setCustomers([])
+        setAllCustomers([])
+        setLedger(initialLedger)
+        setMessages(initialMessages)
+        setDataOwnerUserId(null)
+        setDataLoadError('')
+        setActiveContact('Ramesh')
+      }
+      setAuthUser(user)
+    }
+
+    const subscription = subscribeToAuthChanges((event, session) => {
+      applyAuthUser(session?.user ?? null)
+      setAuthLoading(false)
+      setAuthLoadError('')
+      if (event === 'PASSWORD_RECOVERY') setIsPasswordRecovery(true)
+      if (event === 'SIGNED_OUT') setIsPasswordRecovery(false)
+    })
+
+    getAuthSession()
+      .then(({ data, error }) => {
+        if (error) throw error
+        if (!active) return
+        applyAuthUser(data.session?.user ?? null)
+        setAuthLoading(false)
+      })
+      .catch((error) => {
+        if (!active) return
+        console.error('Failed to restore authentication session:', error)
+        setAuthLoadError('Could not check your sign-in status. Please retry.')
+        setAuthLoading(false)
+      })
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
+  }, [])
 
   const SpeechRecognition =
     typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
@@ -379,7 +448,34 @@ function App() {
     parserContactsRef.current = parserContacts
   }, [parserContacts])
 
+  const authenticatedUserId = authUser?.id
+
   useEffect(() => {
+    if (!authenticatedUserId) return
+
+    let active = true
+    getShopProfile(authenticatedUserId)
+      .then((profile) => {
+        if (!active) return
+        setShopProfile(profile)
+        setShopProfileUserId(authenticatedUserId)
+        setShopProfileError('')
+      })
+      .catch((error) => {
+        if (!active) return
+        console.error('Failed to load shop profile:', error)
+        setShopProfileUserId(authenticatedUserId)
+        setShopProfileError('Could not load your shop profile. Please retry.')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authenticatedUserId, shopProfileReload])
+
+  useEffect(() => {
+    if (!authenticatedUserId) return
+
     let active = true
     Promise.all([getTransactions(), getCustomers()])
       .then(async ([storedTransactions, storedCustomers]) => {
@@ -395,11 +491,14 @@ function App() {
             ? current
             : activeCustomers[0]?.name ?? '',
         )
+        setDataOwnerUserId(authenticatedUserId)
+        setDataLoadError('')
       })
       .catch((error) => {
         if (!active) return
         console.error('Failed to load transactions:', error)
-        setNotice('Could not load transactions from the database.')
+        setDataOwnerUserId(authenticatedUserId)
+        setDataLoadError('Could not load your customer ledger. Please retry.')
       })
 
     getMessages()
@@ -424,7 +523,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [authenticatedUserId, dataReload])
 
   useEffect(() => {
     let active = true
@@ -452,6 +551,42 @@ function App() {
         window.clearTimeout(noticeTimeoutRef.current)
         noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
       })
+  }
+
+  async function handleLogout() {
+    const recognition = recognitionRef.current
+    recognitionRef.current = null
+    if (recognition) {
+      recognition.onresult = null
+      recognition.onerror = null
+      recognition.onend = null
+      recognition.abort()
+    }
+    setListening(false)
+    window.speechSynthesis?.cancel()
+
+    const { error } = await logout()
+    if (error) {
+      console.error('Failed to log out:', error)
+      setNotice('Could not log out. Please try again.')
+      return error
+    }
+    return null
+  }
+
+  async function retryAuthSession() {
+    setAuthLoading(true)
+    setAuthLoadError('')
+    try {
+      const { data, error } = await getAuthSession()
+      if (error) throw error
+      setAuthUser(data.session?.user ?? null)
+    } catch (error) {
+      console.error('Failed to restore authentication session:', error)
+      setAuthLoadError('Could not check your sign-in status. Please retry.')
+    } finally {
+      setAuthLoading(false)
+    }
   }
 
   useEffect(() => {
@@ -827,6 +962,74 @@ function App() {
     )
     : null
 
+  if (authLoading) return <LoadingScreen message="Checking your account…" />
+  if (authLoadError) {
+    return (
+      <AccountErrorScreen
+        title="Account check failed"
+        message={authLoadError}
+        onRetry={retryAuthSession}
+      />
+    )
+  }
+  if (isPasswordRecovery && authUser) {
+    return (
+      <AuthScreen
+        key="password-recovery"
+        initialMode="recovery"
+        onRecoveryComplete={() => setIsPasswordRecovery(false)}
+      />
+    )
+  }
+  if (!authUser) return <AuthScreen />
+  if (shopProfileUserId !== authUser.id) {
+    return <LoadingScreen message="Loading your shop profile…" />
+  }
+  if (shopProfileError) {
+    return (
+      <AccountErrorScreen
+        title="Shop profile unavailable"
+        message={shopProfileError}
+        onRetry={() => {
+          setShopProfileUserId(null)
+          setShopProfileError('')
+          setShopProfileReload((current) => current + 1)
+        }}
+        onLogout={handleLogout}
+      />
+    )
+  }
+  if (!shopProfile) {
+    return (
+      <ShopProfileScreen
+        user={authUser}
+        onSaved={(profile) => {
+          setShopProfile(profile)
+          setShopProfileUserId(authUser.id)
+          setShopProfileError('')
+        }}
+        onLogout={handleLogout}
+      />
+    )
+  }
+  if (dataOwnerUserId !== authUser.id) {
+    return <LoadingScreen message="Loading your shop ledger…" />
+  }
+  if (dataLoadError) {
+    return (
+      <AccountErrorScreen
+        title="Ledger unavailable"
+        message={dataLoadError}
+        onRetry={() => {
+          setDataOwnerUserId(null)
+          setDataLoadError('')
+          setDataReload((current) => current + 1)
+        }}
+        onLogout={handleLogout}
+      />
+    )
+  }
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -929,11 +1132,14 @@ function App() {
         </nav>
 
         <footer className="sidebar-footer">
-          <Avatar initials="A" color="brand" />
-          <span><strong>Your khata</strong><small>Private & secure</small></span>
-          <UnavailableButton label="More options" className="icon-button">
-            <Icon name="more" size={19} />
-          </UnavailableButton>
+          <Avatar initials={shopProfile.owner_name.trim().charAt(0).toUpperCase() || 'A'} color="brand" />
+          <span className="account-footer-copy">
+            <strong>{shopProfile.shop_name}</strong>
+            <small>{authUser.email}</small>
+          </span>
+          <button type="button" className="sidebar-logout" onClick={() => void handleLogout()}>
+            Logout
+          </button>
         </footer>
       </aside>
 
@@ -1037,6 +1243,16 @@ function App() {
                     Download PDF
                   </button>
                 )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileCustomerMenuOpen(false)
+                    void handleLogout()
+                  }}
+                >
+                  Logout
+                </button>
               </div>
             )}
           </div>
