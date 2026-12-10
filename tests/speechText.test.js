@@ -28,3 +28,14 @@ test('converts amounts and Hindi bookkeeping words in speech', () => {
     'Ramesh एक हज़ार सात सौ रुपये अतिरिक्त उधार. खाता का बैलेंस शून्य रुपये है.',
   )
 })
+
+test('speaks decimal currency without throwing or changing its value', () => {
+  assert.equal(
+    createSpeechFriendlyText('Ramesh ne ₹100.50 jama kiya'),
+    'Ramesh ने एक सौ दशमलव पाँच शून्य रुपये जमा किया',
+  )
+})
+
+test('speaks negative currency without passing it to the non-negative converter', () => {
+  assert.equal(createSpeechFriendlyText('Amount ₹-100'), 'Amount माइनस एक सौ रुपये')
+})

@@ -71,14 +71,37 @@ export function numberToHindiWords(value) {
   return `${numberToHindiWords(quotient)} ${scaleName}${remainderText}`
 }
 
+function numberToSpokenHindi(amount) {
+  const normalizedAmount = amount.replace(/,/g, '')
+  const isNegative = normalizedAmount.startsWith('-')
+  const unsignedAmount = isNegative ? normalizedAmount.slice(1) : normalizedAmount
+  const [wholePart, fractionalPart] = unsignedAmount.split('.')
+  const wholeValue = Number(wholePart)
+  let spokenAmount = numberToHindiWords(wholeValue)
+
+  if (fractionalPart) {
+    const spokenDigits = [...fractionalPart]
+      .map((digit) => NUMBER_WORDS[Number(digit)])
+      .join(' ')
+    spokenAmount += ` दशमलव ${spokenDigits}`
+  }
+
+  return `${isNegative ? 'माइनस ' : ''}${spokenAmount}`
+}
+
 function amountToHindiWords(amount) {
-  const value = Number(amount.replace(/,/g, ''))
-  return `${numberToHindiWords(value)} रुपये`
+  return `${numberToSpokenHindi(amount)} रुपये`
 }
 
 export function createSpeechFriendlyText(text) {
-  let spokenText = text.replace(/₹\s*([\d,]+)/g, (_, amount) => amountToHindiWords(amount))
-  spokenText = spokenText.replace(/\d[\d,]*/g, (amount) => numberToHindiWords(Number(amount.replace(/,/g, ''))))
+  let spokenText = text.replace(
+    /₹\s*(-?\d[\d,]*(?:\.\d+)?)/g,
+    (_, amount) => amountToHindiWords(amount),
+  )
+  spokenText = spokenText.replace(
+    /\d[\d,]*(?:\.\d+)?/g,
+    (amount) => numberToSpokenHindi(amount),
+  )
 
   for (const [source, replacement] of SPOKEN_HINDI_WORDS) {
     const escapedSource = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

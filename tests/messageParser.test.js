@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseMessage } from '../src/messageParser.js'
+import { parseAmount, parseMessage } from '../src/messageParser.js'
 
 const ledger = { Ramesh: 300, 'Sharma ji': 1500, 'Geeta didi': 0 }
 
@@ -87,12 +87,13 @@ test('parses entries for dynamically loaded customers', () => {
   )
 })
 
-test('parses integer and decimal amounts with optional negative signs', () => {
+test('parses integers, decimals, and comma-separated amounts', () => {
   const expectedAmounts = [
     ['Ramesh ne 100 udhaar liye', 100],
     ['Ramesh ne 100.5 udhaar liye', 100.5],
     ['Ramesh ne 100.50 udhaar liye', 100.5],
-    ['Ramesh ne -100 udhaar liye', -100],
+    ['Ramesh ne 1,000 udhaar liye', 1000],
+    ['Ramesh ne 1,000.50 udhaar liye', 1000.5],
   ]
 
   for (const [phrase, amount] of expectedAmounts) {
@@ -103,6 +104,20 @@ test('parses integer and decimal amounts with optional negative signs', () => {
       transactionType: 'loan',
     }, phrase)
   }
+})
+
+test('parses negative amounts for validation but refuses to create negative entries', () => {
+  assert.equal(parseAmount('Ramesh ne -100 udhaar liye'), -100)
+  assert.equal(parseMessage('Ramesh ne -100 udhaar liye', ledger, []).kind, 'reply')
+})
+
+test('rejects malformed comma grouping instead of parsing a partial amount', () => {
+  assert.equal(parseAmount('Ramesh ne 12,34 udhaar liye'), null)
+})
+
+test('parses Bengali and Devanagari digit forms', () => {
+  assert.equal(parseAmount('রাহুল ১,০০০ টাকা জমা দিল'), 1000)
+  assert.equal(parseAmount('रमेश ने १,००० उधार लिया'), 1000)
 })
 
 test('parses Hindi and Roman voice transcripts for a new single-name customer', () => {

@@ -4,14 +4,14 @@ export function getCustomers() {
   return customerRepository.getAll()
 }
 
-export function createCustomer(customer) {
-  return customerRepository.create(customer)
+export function createCustomer(customer, expectedUserId) {
+  return customerRepository.create(customer, expectedUserId)
 }
 
-export function updateCustomer(id, customer) {
-  return customerRepository.update(id, customer)
+export function updateCustomer(id, customer, expectedUserId) {
+  return customerRepository.update(id, customer, expectedUserId)
 }
 
-export function archiveCustomer(id) {
-  return customerRepository.archive(id)
+export function archiveCustomer(id, expectedUserId) {
+  return customerRepository.archive(id, expectedUserId)
 }

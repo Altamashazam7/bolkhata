@@ -6,6 +6,11 @@ import {
   updatePassword,
 } from '../services/authService.js'
 import { saveShopProfile } from '../services/shopProfileService.js'
+import {
+  isValidPasswordLength,
+  isValidUpiId,
+  MIN_PASSWORD_LENGTH,
+} from '../validation.js'
 
 function BrandMark() {
   return (
@@ -72,6 +77,14 @@ export function AuthScreen({ initialMode = 'login', onRecoveryComplete }) {
     event.preventDefault()
     setError('')
     setNotice('')
+    if (
+      (mode === 'signup' || mode === 'recovery') &&
+      !isValidPasswordLength(password)
+    ) {
+      setError(`Password must contain at least ${MIN_PASSWORD_LENGTH} characters.`)
+      return
+    }
+
     setBusy(true)
 
     try {
@@ -142,12 +155,12 @@ export function AuthScreen({ initialMode = 'login', onRecoveryComplete }) {
               <input
                 autoComplete={mode === 'recovery' ? 'new-password' : mode === 'signup' ? 'new-password' : 'current-password'}
                 autoFocus={mode === 'recovery'}
-                minLength={6}
+                minLength={MIN_PASSWORD_LENGTH}
                 required
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                placeholder="At least 6 characters"
+                placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
               />
             </label>
           )}
@@ -194,13 +207,19 @@ export function ShopProfileScreen({ user, onSaved, onLogout }) {
   async function submit(event) {
     event.preventDefault()
     setError('')
+    const trimmedUpiId = upiId.trim()
+    if (!isValidUpiId(trimmedUpiId)) {
+      setError('Enter a valid UPI ID, such as name@bank.')
+      return
+    }
+
     setBusy(true)
     try {
       const profile = await saveShopProfile(user.id, {
         shop_name: shopName.trim(),
         owner_name: ownerName.trim(),
         phone: phone.trim() || null,
-        upi_id: upiId.trim() || null,
+        upi_id: trimmedUpiId || null,
       })
       onSaved(profile)
     } catch (saveError) {

@@ -23,7 +23,7 @@ BolKhata turns everyday Hindi bookkeeping phrases into a proposed ledger entry. 
 - **Daily summaries:** Ask `Aaj ka hisaab` to review confirmed transactions from the current day.
 - **Account and shop setup:** Create an account, log in, recover a password, and add shop and owner details.
 - **Private ledgers:** Each authenticated account can access only its own customers, transactions, messages, and shop profile.
-- **Demo reset:** Restore the sample balances and clear the current demo conversation and transactions.
+- **Conversation history:** Clear all account chat history only after an explicit confirmation; ledger transactions are retained.
 - **Responsive chat UI:** A WhatsApp-inspired interface designed mobile-first, with a contacts ledger on wider screens.
 
 ### Try the demo
@@ -32,7 +32,7 @@ BolKhata turns everyday Hindi bookkeeping phrases into a proposed ledger entry. 
 2. Check the `Ramesh ₹500 udhaar` confirmation and choose **Haan** or **Nahi**.
 3. After confirming, ask `Ramesh ka kitna baaki hai?` to see the updated balance.
 4. Record a repayment with `Sharma ji ne 1200 jama kiya`, then ask `Aaj ka hisaab`.
-5. Select **Demo Reset** to restore the seed data.
+5. Switch between customers to view their independent conversation histories.
 
 Starting demo balances:
 
@@ -61,7 +61,7 @@ npm ci
 
 ## Local development
 
-Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the connected Supabase project. Apply all SQL migrations in `supabase/migrations` in filename order before deploying the app. The auth and RLS migration assigns existing unowned rows to the configured legacy owner and requires that Supabase Auth user to exist first.
+Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the new Supabase project (for example in an ignored `.env.local` file). Apply the clean-install migrations in `supabase/migrations` to a new project before deploying the app. The schema assigns each row to the authenticated user from its first insert; it does not migrate or assign legacy data. Older migrations are archived under `supabase/legacy-migrations` and must not be applied to the new project. The anon key is public client configuration; never put a Supabase service-role key in the browser or build arguments.
 
 In Supabase Authentication URL Configuration, allow the local app origin (`http://localhost:5173`) and the production Vercel origin. Configure email delivery and confirmation settings for account verification and password-reset links.
 
@@ -80,15 +80,17 @@ npm run lint
 
 ## Docker
 
-Requirements: Docker Engine and the Docker Compose plugin.
+Requirements: Docker Engine and the Docker Compose plugin. Docker builds the static app with Supabase client configuration, so set both variables before building:
 
 ```sh
-docker compose up
+export VITE_SUPABASE_URL="https://your-project.supabase.co"
+export VITE_SUPABASE_ANON_KEY="your-public-anon-key"
+docker compose up --build
 ```
 
 Open [http://localhost:8080](http://localhost:8080). Compose builds the optimized Vite bundle in a lightweight Node 22 Alpine stage, then serves the static files from Nginx Alpine. Host port `8080` maps to container port `80`; this keeps the production app separate from Vite's local development port `5173`.
 
-No environment variables, API keys, or external services are required. Stop the container with:
+The app requires a configured Supabase project and internet access to its Auth and Data API. Stop the container with:
 
 ```sh
 docker compose down
@@ -129,10 +131,10 @@ Review a parsed udhaar or jama entry before saving. **Haan** applies the entry; 
 
 ### Daily Summary
 
-See today's confirmed entries and udhaar and jama totals. **Demo Reset** restores the sample balances and clears the day's transactions.
+See today's confirmed entries and udhaar and jama totals. Clearing conversation history does not remove ledger transactions.
 
 ## Hackathon context
 
 BolKhata is built as a focused hackathon demo of a conversational interface for a practical, everyday bookkeeping task. The prototype prioritizes a fast mobile workflow, Hindi-first voice interaction, explicit confirmation before ledger changes, and a resettable dataset that makes judging and live demos straightforward.
 
-**Current scope:** Customers, transactions, and conversation messages persist in Supabase and are scoped by the signed-in user. The app loads the latest 100 messages on startup. Shop setup stores the shop name, owner name, phone, and UPI ID.
+**Current scope:** Customers, transactions, and customer-scoped conversation messages persist in Supabase and are scoped by the signed-in user. The app loads up to 100 recent messages per customer. Shop setup stores the shop name, owner name, phone, and an optional UPI ID.

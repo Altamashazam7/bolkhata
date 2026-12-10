@@ -4,6 +4,6 @@ export function getTransactions() {
   return transactionRepository.getAll()
 }
 
-export function createTransaction(transaction) {
-  return transactionRepository.create(transaction)
+export function createTransaction(transaction, expectedUserId) {
+  return transactionRepository.create(transaction, expectedUserId)
 }

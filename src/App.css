@@ -247,6 +247,8 @@
   top: calc(100% - 3px);
   right: 8px;
   min-width: 160px;
+  max-height: min(60svh, 380px);
+  overflow-y: auto;
   padding: 5px;
   background: #fff;
   border: 1px solid #e6ece7;
@@ -275,6 +277,12 @@
 .customer-menu button:disabled {
   color: #a1aaa3;
   cursor: not-allowed;
+}
+
+.customer-menu-divider {
+  height: 1px;
+  margin: 4px 5px;
+  background: #e6ece7;
 }
 
 .contact-item {
@@ -616,6 +624,36 @@
   padding: 20px 24px 14px;
 }
 
+.empty-chat-state {
+  display: flex;
+  max-width: 390px;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: auto;
+  padding: 24px;
+  color: #68766d;
+  background: rgb(255 255 255 / 90%);
+  border: 1px solid #e6ece7;
+  border-radius: 14px;
+  text-align: center;
+}
+
+.empty-chat-state strong {
+  color: #34443a;
+  font-size: 15px;
+}
+
+.empty-chat-state > span {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.empty-chat-state button {
+  min-height: 40px;
+  padding: 0 14px;
+}
+
 .message-row {
   display: flex;
   align-items: flex-end;
@@ -919,6 +957,11 @@
 .mic-listening {
   background: #d34b4b;
   animation: mic-pulse 1.2s ease-in-out infinite;
+}
+
+.composer button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 @keyframes mic-pulse {

@@ -1,5 +1,5 @@
 export const contactDetails = [
-  { name: 'Ramesh', aliases: ['रमेश'], initials: 'R', color: 'mint', note: 'Last active today' },
+  { name: 'Ramesh', aliases: ['रमेश', 'रमेस'], initials: 'R', color: 'mint', note: 'Last active today' },
   { name: 'Sharma ji', aliases: ['शर्मा जी'], initials: 'S', color: 'peach', note: 'Last active yesterday' },
   { name: 'Geeta didi', aliases: ['गीता दीदी'], initials: 'G', color: 'lavender', note: 'Last active Monday' },
 ]

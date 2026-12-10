@@ -1,15 +1,17 @@
 import { supabase } from '../lib/supabase'
 import { getAuthenticatedUserId } from '../lib/currentUser.js'
+import { isPositiveAmount } from '../amounts.js'
 
 const transactionSelection = 'id, customer_id, type, amount, created_at, customers(name)'
 
 function mapTransaction(row) {
+  const amount = Number(row.amount)
   const transactionType =
     row.type === 'udhaar' ? 'loan' :
       row.type === 'jama' ? 'repayment' :
         null
 
-  if (!transactionType || !row.customers?.name) {
+  if (!transactionType || !row.customers?.name || !isPositiveAmount(amount)) {
     throw new Error('Received an invalid transaction record from Supabase.')
   }
 
@@ -17,7 +19,7 @@ function mapTransaction(row) {
     id: row.id,
     customerId: row.customer_id,
     contact: row.customers.name,
-    amount: row.amount,
+    amount,
     transactionType,
     createdAt: new Date(row.created_at).getTime(),
   }
@@ -50,7 +52,11 @@ export const transactionRepository = {
     }, 0)
   },
 
-  async create({ contact, amount, transactionType }) {
+  async create({ contact, amount, transactionType }, expectedUserId) {
+    if (!isPositiveAmount(amount)) {
+      throw new RangeError('Transaction amount must be greater than zero.')
+    }
+
     const type =
       transactionType === 'loan' ? 'udhaar' :
         transactionType === 'repayment' ? 'jama' :
@@ -58,7 +64,7 @@ export const transactionRepository = {
 
     if (!type) throw new Error(`Unsupported transaction type: ${transactionType}`)
 
-    const userId = await getAuthenticatedUserId()
+    const userId = await getAuthenticatedUserId(expectedUserId)
     const { data: customer, error: customerError } = await supabase
       .from('customers')
       .select('id')

@@ -1,14 +1,21 @@
 import { getContactName, normalizeName } from './contactMatching.js'
+import { isPositiveAmount } from './amounts.js'
 
 export function formatRupees(amount) {
   return `₹${amount.toLocaleString('en-IN')}`
 }
 
 export function parseAmount(text) {
-  const normalizedDigits = text.replace(/[০-৯]/gu, (digit) =>
-    String(digit.charCodeAt(0) - '০'.charCodeAt(0)),
+  if (typeof text !== 'string') return null
+
+  const normalizedDigits = text.replace(/[০-৯०-९]/gu, (digit) => {
+    const digitCode = digit.codePointAt(0)
+    const zeroCode = digitCode >= 0x09e6 ? 0x09e6 : 0x0966
+    return String(digitCode - zeroCode)
+  })
+  const amountMatch = normalizedDigits.match(
+    /(?:^|[^\p{L}\p{N}.,-])(?:₹\s*|rs\.?\s*|inr\s*)?(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d.,])/iu,
   )
-  const amountMatch = normalizedDigits.match(/(?:₹\s*|rs\.?\s*|inr\s*)?(-?\d[\d,]*(?:\.\d+)?)/i)
   if (!amountMatch) return null
 
   const amount = Number(amountMatch[1].replace(/,/g, ''))
@@ -45,6 +52,8 @@ const intentPhrases = {
     'उधार लिहलस', 'उधार लिहले', 'उधार लिहलें', 'धार लिहलस',
     'कर्जा लिहलस', 'कर्जा लेले', 'धार', 'ধার নিল', 'ধার নিলে',
     'ধার', 'ধার নিয়েছে', 'ধার নিলেন', 'ধার করল',
+    'उधार ले लियो', 'ले लियो', 'उधार ले लियौ', 'ले लियौ',
+    'उधार ले ल्यो', 'ले ल्यो', 'उधार ले लिहो', 'ले लिहो',
   ],
   repayment: [
     'wapas', 'chuka', 'lota', 'paid back', 'repaid', 'returned',
@@ -57,6 +66,8 @@ const intentPhrases = {
     'जमा करलस', 'जमा करले', 'भरलस', 'लौटवलस', 'फेरत कइलस',
     'परिशोध करलस', 'परिशोध कइलस', 'परিশোধ করল', 'ফেরত দিল',
     'পরিশোধ করল',
+    'जमा कर दियो', 'जमा दियो', 'जमा कर दिये', 'जमा करा दियो',
+    'पैसा भर दियो', 'भर दियो', 'वापस कर दियो', 'लौटा दियो',
   ],
   balance: [
     'kitna', 'kitne', 'baaki', 'balance', 'due', 'owe', 'owed',
@@ -64,6 +75,7 @@ const intentPhrases = {
     'बाकी कतना बा', 'कतना बाकी बा', 'बाकी बा', 'कितना बा',
     'बाकी बताव', 'कितना बाकी रह गइल', 'কত বাকি',
     'বাকি কত', 'কত টাকা বাকি', 'বাকি', 'কত',
+    'कितनो बाकी', 'कित्तो बाकी', 'बाकी कित्तो', 'बाकी कितनो',
   ],
   summary: [
     'आज का हिसाब', 'aaj ka hisaab', 'aaj ka hisab', "today's summary",
@@ -71,6 +83,8 @@ const intentPhrases = {
     'आज के हिसाब-किताब', 'आज के हिसाब बताव', 'आज के हिसाब देखाईं',
     'आज के खाता', 'आज के हिसाब किताब',
     'আজকের হিসাব', 'আজকের হিসাবটা', 'আজকের লেনদেন',
+    'आज का हिसाब बता', 'आज का हिसाब बताओ', 'आज का हिसाब बताइयो',
+    'आज का लेनदेन', 'आज का लेन-देन', 'आज का लेन देन',
   ],
 }
 
@@ -133,7 +147,14 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   const isRepayment = matchesIntent(normalizedCommand, 'repayment')
   const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
 
-  if (amount === null || amount === 0 || transactionType === 'unknown') {
+  if (amount !== null && !isPositiveAmount(amount)) {
+    return {
+      kind: 'reply',
+      text: 'Enter an amount greater than zero to record a transaction.',
+    }
+  }
+
+  if (amount === null || transactionType === 'unknown') {
     return {
       kind: 'reply',
       text: 'Tell me who and how much, like “Ramesh ne 500 udhaar liye”.',

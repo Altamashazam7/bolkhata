@@ -1,7 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { parseMessage, formatRupees } from './messageParser'
 import { contactDetails, normalizeName } from './contactMatching'
+import { buildLedger } from './ledger.js'
+import {
+  confirmConversationHistoryClear,
+  getConversationCustomerId,
+  getCustomerConversationMessages,
+  getCustomerSwitchOptions,
+} from './conversationHistory.js'
 import { createSpeechFriendlyText } from './speechText'
+import { tryStartRecognition } from './voiceInput.js'
 import {
   archiveCustomer,
   createCustomer,
@@ -23,16 +31,6 @@ import { createWhatsAppReminderUrl } from './whatsappReminder.js'
 import './App.css'
 
 const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
-
-async function loadLedger(customers) {
-  const activeCustomers = customers.filter((customer) => !customer.archived)
-  const balances = await Promise.all(activeCustomers.map(async (customer) => [
-    customer.name,
-    await getCustomerBalance(customer.id),
-  ]))
-
-  return { ...initialLedger, ...Object.fromEntries(balances) }
-}
 
 function getCustomerPresentation(name) {
   return contactDetails.find((contact) => contact.name === name) ?? {
@@ -203,10 +201,18 @@ function MessageBubble({ message, onConfirm, onCancel }) {
   )
 }
 
-function Composer({ draft, setDraft, onSend, onVoice, listening, voiceAvailable }) {
+function Composer({
+  draft,
+  setDraft,
+  onSend,
+  onVoice,
+  listening,
+  voiceAvailable,
+  disabled = false,
+}) {
   function submitMessage(event) {
     event.preventDefault()
-    if (!draft.trim()) return
+    if (disabled || !draft.trim()) return
     onSend(draft.trim())
     setDraft('')
   }
@@ -218,18 +224,20 @@ function Composer({ draft, setDraft, onSend, onVoice, listening, voiceAvailable 
       </UnavailableButton>
       <input
         aria-label="Message"
+        disabled={disabled}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
-        placeholder="Message BolKhata..."
+        placeholder={disabled ? 'Add a customer to get started' : 'Message BolKhata...'}
       />
       {draft.trim() && (
-        <button className="send-button" type="submit" aria-label="Send message">
+        <button className="send-button" type="submit" aria-label="Send message" disabled={disabled}>
           <Icon name="send" size={19} />
         </button>
       )}
       <button
         className={`mic-button ${listening ? 'mic-listening' : ''}`}
         type="button"
+        disabled={disabled}
         aria-label={listening ? 'Stop voice input' : 'Start voice input'}
         title={voiceAvailable ? 'Speak your message' : 'Voice input is not supported in this browser'}
         onClick={onVoice}
@@ -376,6 +384,7 @@ function App() {
   const [customerMenuId, setCustomerMenuId] = useState(null)
   const [mobileCustomerMenuOpen, setMobileCustomerMenuOpen] = useState(false)
   const [messages, setMessages] = useState(initialMessages)
+  const [messagesLoading, setMessagesLoading] = useState(true)
   const [pdfExporter, setPdfExporter] = useState(null)
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
@@ -399,6 +408,7 @@ function App() {
         setAllCustomers([])
         setLedger(initialLedger)
         setMessages(initialMessages)
+        setMessagesLoading(true)
         setDataOwnerUserId(null)
         setDataLoadError('')
         setActiveContact('Ramesh')
@@ -449,6 +459,14 @@ function App() {
   }, [parserContacts])
 
   const authenticatedUserId = authUser?.id
+  const activeCustomer = customers.find((customer) => customer.name === activeContact)
+  const activeCustomerId = activeCustomer?.id
+  const legacyCustomerId = customers[0]?.id
+  const visibleMessages = getCustomerConversationMessages(
+    messages,
+    activeCustomerId,
+    legacyCustomerId,
+  )
 
   useEffect(() => {
     if (!authenticatedUserId) return
@@ -481,7 +499,7 @@ function App() {
       .then(async ([storedTransactions, storedCustomers]) => {
         if (!active) return
         const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
-        const storedLedger = await loadLedger(activeCustomers)
+        const storedLedger = buildLedger(activeCustomers, storedTransactions, initialLedger)
         setTransactions(storedTransactions)
         setAllCustomers(storedCustomers)
         setCustomers(activeCustomers)
@@ -501,29 +519,44 @@ function App() {
         setDataLoadError('Could not load your customer ledger. Please retry.')
       })
 
-    getMessages()
-      .then((storedMessages) => {
-        if (!active || !storedMessages.length) return
+    return () => {
+      active = false
+    }
+  }, [authenticatedUserId, dataReload])
+
+  useEffect(() => {
+    if (!authenticatedUserId) return
+    if (!customers.length) return
+
+    let active = true
+    Promise.all(customers.map((customer, index) =>
+      getMessages(customer.id, index === 0),
+    ))
+      .then((messageGroups) => {
+        if (!active) return
+        const storedMessages = messageGroups.flat()
         const initialIds = new Set(initialMessages.map(({ id }) => id))
-        setMessages((current) => {
-          const currentMessages = current.filter((message) => !initialIds.has(message.id))
-          const knownIds = new Set(storedMessages.map(({ id }) => id))
-          return [
-            ...storedMessages,
-            ...currentMessages.filter((message) => !knownIds.has(message.id)),
-          ]
-        })
+        const storedIds = new Set(storedMessages.map(({ id }) => id))
+        setMessages((current) => [
+          ...initialMessages,
+          ...storedMessages,
+          ...current.filter((message) =>
+            !initialIds.has(message.id) && !storedIds.has(message.id),
+          ),
+        ])
+        setMessagesLoading(false)
       })
       .catch((error) => {
         if (!active) return
         console.error('Failed to load conversation history:', error)
         setNotice('Could not load conversation history from the database.')
+        setMessagesLoading(false)
       })
 
     return () => {
       active = false
     }
-  }, [authenticatedUserId, dataReload])
+  }, [authenticatedUserId, dataReload, customers])
 
   useEffect(() => {
     let active = true
@@ -594,16 +627,17 @@ function App() {
     if (messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight
   }, [messages])
 
-  function addAssistantMessage(message) {
+  function addAssistantMessage(message, customerId = activeCustomerId) {
     const assistantMessage = {
       id: window.crypto.randomUUID(),
       role: 'assistant',
       time: new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }),
+      customerId,
       ...message,
     }
     setMessages((current) => [...current, assistantMessage])
     queueMessageWrite(
-      () => saveMessages([assistantMessage]),
+      () => saveMessages([assistantMessage], authenticatedUserId),
       'Could not save this message to conversation history.',
     )
     speakResponse(assistantMessage)
@@ -651,8 +685,8 @@ function App() {
     let savedCustomer
     try {
       savedCustomer = id
-        ? await updateCustomer(id, { name: trimmedName, phone })
-        : await createCustomer({ name: trimmedName, phone })
+        ? await updateCustomer(id, { name: trimmedName, phone }, authenticatedUserId)
+        : await createCustomer({ name: trimmedName, phone }, authenticatedUserId)
     } catch (error) {
       if (error?.code === '23505' || /duplicate key/i.test(error?.message ?? '')) {
         throw new Error('A customer with this name already exists.')
@@ -666,6 +700,7 @@ function App() {
       : [...current, savedCustomer])
 
     if (!id) {
+      setMessagesLoading(true)
       setCustomers((current) => [...current, savedCustomer])
       setLedger((current) => ({ ...current, [savedCustomer.name]: 0 }))
       setActiveContact(savedCustomer.name)
@@ -676,6 +711,7 @@ function App() {
     if (!previousCustomer) return
 
     const previousName = previousCustomer.name
+    setMessagesLoading(true)
     setCustomers((current) => current.map((customer) =>
       customer.id === id ? savedCustomer : customer,
     ))
@@ -699,7 +735,7 @@ function App() {
         )
         .forEach((message) => {
           queueMessageWrite(
-            () => updateMessage({ ...message, contact: savedCustomer.name }),
+            () => updateMessage({ ...message, contact: savedCustomer.name }, authenticatedUserId),
             'Could not update the saved conversation.',
           )
         })
@@ -716,7 +752,7 @@ function App() {
   async function archiveSelectedCustomer(customer) {
     let archivedCustomer
     try {
-      archivedCustomer = await archiveCustomer(customer.id)
+      archivedCustomer = await archiveCustomer(customer.id, authenticatedUserId)
     } catch (error) {
       console.error('Failed to archive customer:', error)
       throw new Error('Could not archive this customer. Please try again.')
@@ -726,6 +762,7 @@ function App() {
       entry.id === customer.id ? archivedCustomer : entry,
     ))
     const remainingCustomers = customers.filter((entry) => entry.id !== customer.id)
+    setMessagesLoading(true)
     setCustomers(remainingCustomers)
     setCustomerMenuId(null)
     if (activeContact === customer.name) {
@@ -736,12 +773,14 @@ function App() {
   function sendMessage(text) {
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
     const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current, activeContact)
+    const customerId = getConversationCustomerId(parsed, activeContact, customers)
     const conversationMessages = [
-      { id: window.crypto.randomUUID(), role: 'user', text, time },
+      { id: window.crypto.randomUUID(), role: 'user', text, time, customerId },
       {
         id: window.crypto.randomUUID(),
         role: 'assistant',
         time,
+        customerId,
         ...parsed,
         kind: parsed.kind,
       },
@@ -749,7 +788,7 @@ function App() {
     if (parsed.contact) setActiveContact(parsed.contact)
     setMessages((current) => [...current, ...conversationMessages])
     queueMessageWrite(
-      () => saveMessages(conversationMessages),
+      () => saveMessages(conversationMessages, authenticatedUserId),
       'Could not save this message to conversation history.',
     )
     speakResponse(parsed)
@@ -771,7 +810,7 @@ function App() {
         contact: transaction.contact,
         amount: appliedAmount,
         transactionType: transaction.transactionType,
-      })
+      }, authenticatedUserId)
     } catch (error) {
       resolvedTransactions.current.delete(id)
       console.error('Failed to save transaction:', error)
@@ -793,7 +832,7 @@ function App() {
         amount: appliedAmount,
         ignoredAmount,
         status: 'confirmed',
-      }),
+      }, authenticatedUserId),
       'Could not update the saved conversation.',
     )
 
@@ -818,26 +857,32 @@ function App() {
           ? `${transaction.contact} ka baaki ${formatRupees(currentBalance)} tha. ${formatRupees(appliedAmount)} jama apply kiya; extra ${formatRupees(ignoredAmount)} ignore kiya. Balance ab ${formatRupees(updatedBalance)} hai.`
           : `Ho gaya! ${transaction.contact} ka khata update kar diya.`,
       kind: 'reply',
-    })
+    }, transaction.customerId)
   }
 
   function cancelEntry(id) {
     if (resolvedTransactions.current.has(id)) return
-    resolvedTransactions.current.add(id)
     const transaction = messages.find((message) => message.id === id)
+    if (!transaction || transaction.status !== undefined) return
+    resolvedTransactions.current.add(id)
     setMessages((current) => current.map((message) =>
       message.id === id ? { ...message, status: 'cancelled' } : message,
     ))
     if (transaction) {
       queueMessageWrite(
-        () => updateMessage({ ...transaction, status: 'cancelled' }),
+        () => updateMessage({ ...transaction, status: 'cancelled' }, authenticatedUserId),
         'Could not update the saved conversation.',
       )
     }
-    addAssistantMessage({ text: 'Theek hai, entry nahi ki.', kind: 'reply' })
+    addAssistantMessage(
+      { text: 'Theek hai, entry nahi ki.', kind: 'reply' },
+      transaction.customerId,
+    )
   }
 
-  function resetDemo() {
+  function clearConversationHistory() {
+    if (!confirmConversationHistoryClear((message) => window.confirm(message))) return
+
     const recognition = recognitionRef.current
     recognitionRef.current = null
     if (recognition) {
@@ -851,27 +896,9 @@ function App() {
     window.speechSynthesis?.cancel()
     resolvedTransactions.current.clear()
     queueMessageWrite(
-      () => clearMessages(),
+      () => clearMessages(authenticatedUserId),
       'Could not clear the saved conversation.',
     )
-    Promise.all([getTransactions(), getCustomers()])
-      .then(async ([storedTransactions, storedCustomers]) => {
-        const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
-        const storedLedger = await loadLedger(activeCustomers)
-        setTransactions(storedTransactions)
-        setAllCustomers(storedCustomers)
-        setCustomers(activeCustomers)
-        setLedger(storedLedger)
-        setActiveContact((current) =>
-          activeCustomers.some((customer) => customer.name === current)
-            ? current
-            : activeCustomers[0]?.name ?? '',
-        )
-      })
-      .catch((error) => {
-        console.error('Failed to reload transactions:', error)
-        setNotice('Could not load transactions from the database.')
-      })
     setMessages(initialMessages)
     setDraft('')
     setActiveContact('Ramesh')
@@ -903,6 +930,7 @@ function App() {
       recognitionRef.current?.stop()
       return
     }
+    if (recognitionRef.current) return
 
     if (!SpeechRecognition) {
       setNotice('Voice input isn’t available in this browser. You can type your message instead.')
@@ -918,7 +946,7 @@ function App() {
     recognition.onresult = (event) => {
       const transcript = event.results[0][0].transcript
       const normalizedTranscript = normalizeName(transcript)
-      const pendingConfirmation = [...messages].reverse().find(
+      const pendingConfirmation = [...visibleMessages].reverse().find(
         (message) => message.kind === 'confirmation' && message.status === undefined,
       )
 
@@ -949,11 +977,18 @@ function App() {
       if (recognitionRef.current === recognition) recognitionRef.current = null
     }
     setListening(true)
-    recognition.start()
+    const startError = tryStartRecognition(recognition)
+    if (startError) {
+      recognitionRef.current = null
+      setListening(false)
+      console.error('Failed to start voice recognition:', startError)
+      setNotice('Could not start voice input. Check microphone permissions or type your message.')
+      window.clearTimeout(noticeTimeoutRef.current)
+      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+    }
   }
 
   const activePresentation = getCustomerPresentation(activeContact)
-  const activeCustomer = customers.find((customer) => customer.name === activeContact)
   const reminderUrl = activeCustomer?.phone?.trim()
     ? createWhatsAppReminderUrl(
       activeCustomer.phone,
@@ -1023,6 +1058,7 @@ function App() {
         onRetry={() => {
           setDataOwnerUserId(null)
           setDataLoadError('')
+          setMessagesLoading(true)
           setDataReload((current) => current + 1)
         }}
         onLogout={handleLogout}
@@ -1151,9 +1187,9 @@ function App() {
             <strong>{activeContact || 'No customers'}</strong>
             <span><span className="status-dot" /> Your khata conversation</span>
           </div>
-          <button className="reset-button" type="button" aria-label="Demo Reset" onClick={resetDemo}>
+          <button className="reset-button" type="button" aria-label="Clear chat history" onClick={clearConversationHistory}>
             <Icon name="reset" size={16} />
-            <span>Demo Reset</span>
+            <span>Clear history</span>
           </button>
           {activeCustomer && (
             <button
@@ -1198,6 +1234,21 @@ function App() {
             </button>
             {mobileCustomerMenuOpen && (
               <div className="customer-menu" role="menu">
+                {getCustomerSwitchOptions(customers, activeCustomerId).map((customer) => (
+                  <button
+                    key={customer.id}
+                    type="button"
+                    role="menuitem"
+                    aria-current={customer.isActive ? 'page' : undefined}
+                    onClick={() => {
+                      setActiveContact(customer.name)
+                      setMobileCustomerMenuOpen(false)
+                    }}
+                  >
+                    {customer.name}{customer.isActive ? ' · Current' : ''}
+                  </button>
+                ))}
+                <div className="customer-menu-divider" />
                 <button
                   type="button"
                   role="menuitem"
@@ -1260,9 +1311,28 @@ function App() {
         </header>
 
         <div className="chat-wallpaper">
-          <div className="date-divider"><span>Today</span></div>
+          {activeCustomer && <div className="date-divider"><span>Today</span></div>}
           <div className="messages" ref={messagesContainerRef}>
-            {messages.map((message) => (
+            {!activeCustomer ? (
+              <div className="empty-chat-state">
+                <strong>Your customer conversations start here</strong>
+                <span>Add a customer to record transactions and keep a separate history.</span>
+                <button
+                  type="button"
+                  className="customer-primary"
+                  onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
+                >
+                  Add your first customer
+                </button>
+              </div>
+            ) : messagesLoading ? (
+              <div className="empty-chat-state" role="status">Loading conversation history…</div>
+            ) : visibleMessages.length === 0 ? (
+              <div className="empty-chat-state">
+                <strong>No messages yet</strong>
+                <span>Type or speak a transaction, balance question, or daily summary.</span>
+              </div>
+            ) : visibleMessages.map((message) => (
               <MessageBubble
                 key={message.id}
                 message={message}
@@ -1271,7 +1341,7 @@ function App() {
               />
             ))}
           </div>
-          <div className="chat-tip"><span>🔒</span> Your messages and ledger stay on this device.</div>
+          <div className="chat-tip"><span>🔒</span> Your messages and ledger are private to your account.</div>
         </div>
 
         {notice && <div className="notice" role="status">{notice}</div>}
@@ -1282,6 +1352,7 @@ function App() {
           onVoice={startVoiceInput}
           listening={listening}
           voiceAvailable={Boolean(SpeechRecognition)}
+          disabled={!activeCustomer}
         />
         <div className="bottom-caption">A little clarity for every udhaar.</div>
       </section>

@@ -34,3 +34,16 @@ test('does not create a reminder when balance is zero or negative', () => {
   assert.equal(createWhatsAppReminderUrl('9876543210', 'Ramesh', 0), null)
   assert.equal(createWhatsAppReminderUrl('9876543210', 'Ramesh', -250), null)
 })
+
+test('rejects phone numbers outside WhatsApp international length limits', () => {
+  assert.equal(createWhatsAppReminderUrl('123456789', 'Ramesh', 100), null)
+  assert.equal(createWhatsAppReminderUrl('1234567890', 'Ramesh', 100), null)
+  assert.equal(createWhatsAppReminderUrl('1234567890123456', 'Ramesh', 100), null)
+})
+
+test('normalizes the international dialing prefix and rejects invalid balances', () => {
+  const link = createWhatsAppReminderUrl('0091 98765 43210', 'Ramesh', 100)
+
+  assert.equal(new URL(link).pathname, '/919876543210')
+  assert.equal(createWhatsAppReminderUrl('9876543210', 'Ramesh', Number.NaN), null)
+})

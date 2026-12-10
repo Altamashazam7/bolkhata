@@ -1,11 +1,10 @@
 import { supabase } from './supabase.js'
+import { resolveExpectedUserId } from './authOwnership.js'
 
-export async function getAuthenticatedUserId() {
+export async function getAuthenticatedUserId(expectedUserId) {
   const { data, error } = await supabase.auth.getSession()
   if (error) throw error
 
   const userId = data.session?.user?.id
-  if (!userId) throw new Error('You must be signed in to save account data.')
-
-  return userId
+  return resolveExpectedUserId(userId, expectedUserId)
 }

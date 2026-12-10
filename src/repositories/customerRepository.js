@@ -13,8 +13,8 @@ export const customerRepository = {
     return data
   },
 
-  async create({ name, phone }) {
-    const userId = await getAuthenticatedUserId()
+  async create({ name, phone }, expectedUserId) {
+    const userId = await getAuthenticatedUserId(expectedUserId)
     const { data, error } = await supabase
       .from('customers')
       .insert({ name, phone, user_id: userId })
@@ -26,11 +26,13 @@ export const customerRepository = {
     return data
   },
 
-  async update(id, { name, phone }) {
+  async update(id, { name, phone }, expectedUserId) {
+    const userId = await getAuthenticatedUserId(expectedUserId)
     const { data, error } = await supabase
       .from('customers')
       .update({ name, phone })
       .eq('id', id)
+      .eq('user_id', userId)
       .select('*')
       .single()
 
@@ -39,11 +41,13 @@ export const customerRepository = {
     return data
   },
 
-  async archive(id) {
+  async archive(id, expectedUserId) {
+    const userId = await getAuthenticatedUserId(expectedUserId)
     const { data, error } = await supabase
       .from('customers')
       .update({ archived: true })
       .eq('id', id)
+      .eq('user_id', userId)
       .select('*')
       .single()
 

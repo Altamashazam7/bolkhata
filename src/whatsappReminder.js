@@ -1,13 +1,19 @@
 import { formatRupees } from './messageParser.js'
 
 export function createWhatsAppReminderUrl(phone, customerName, balance) {
-  if (balance <= 0) return null
-
+  if (typeof balance !== 'number' || !Number.isFinite(balance) || balance <= 0) return null
   if (typeof phone !== 'string') return null
 
-  const phoneDigits = phone.replace(/\D/g, '')
+  let phoneDigits = phone.replace(/\D/g, '')
+  if (phoneDigits.startsWith('00')) phoneDigits = phoneDigits.slice(2)
   if (!phoneDigits) return null
-  const internationalPhone = phoneDigits.length === 10 ? `91${phoneDigits}` : phoneDigits
+  if (phoneDigits.length === 10) {
+    if (!/^[6-9]\d{9}$/.test(phoneDigits)) return null
+    phoneDigits = `91${phoneDigits}`
+  }
+  if (phoneDigits.length < 11 || phoneDigits.length > 15 || phoneDigits.startsWith('0')) {
+    return null
+  }
 
   const message = [
     `Namaste ${customerName} ji,`,
@@ -19,5 +25,5 @@ export function createWhatsAppReminderUrl(phone, customerName, balance) {
     'Dhanyawaad.',
   ].join('\n')
 
-  return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`
+  return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`
 }
