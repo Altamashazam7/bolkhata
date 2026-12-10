@@ -75,6 +75,59 @@ function transliterateDevanagariWord(word) {
   return endsWithConsonant ? transliterated.replace(/a$/u, '') : transliterated
 }
 
+const bengaliConsonants = {
+  ক: 'k', খ: 'kh', গ: 'g', ঘ: 'gh', ঙ: 'ng',
+  চ: 'ch', ছ: 'chh', জ: 'j', ঝ: 'jh', ঞ: 'ny',
+  ট: 't', ঠ: 'th', ড: 'd', ঢ: 'dh', ণ: 'n',
+  ত: 't', থ: 'th', দ: 'd', ধ: 'dh', ন: 'n',
+  প: 'p', ফ: 'ph', ব: 'b', ভ: 'bh', ম: 'm',
+  য: 'j', য়: 'y', র: 'r', ল: 'l', শ: 'sh',
+  ষ: 'sh', স: 's', হ: 'h', ড়: 'r', ঢ়: 'rh',
+}
+
+const bengaliVowels = {
+  অ: 'a', আ: 'aa', ই: 'i', ঈ: 'ii', উ: 'u', ঊ: 'uu',
+  ঋ: 'ri', এ: 'e', ঐ: 'oi', ও: 'o', ঔ: 'ou',
+}
+
+const bengaliVowelSigns = {
+  'া': 'aa', 'ি': 'i', 'ী': 'ii', 'ু': 'u', 'ূ': 'uu',
+  'ৃ': 'ri', 'ে': 'e', 'ৈ': 'oi', 'ো': 'o', 'ৌ': 'ou',
+}
+
+function transliterateBengaliWord(word) {
+  const characters = [...word]
+  let transliterated = ''
+
+  for (let index = 0; index < characters.length; index += 1) {
+    const character = characters[index]
+
+    if (bengaliConsonants[character]) {
+      transliterated += bengaliConsonants[character]
+      if (characters[index + 1] === '্') {
+        index += 1
+      } else if (bengaliVowelSigns[characters[index + 1]]) {
+        transliterated += bengaliVowelSigns[characters[index + 1]]
+        index += 1
+      } else {
+        transliterated += 'a'
+      }
+    } else if (bengaliVowels[character]) {
+      transliterated += bengaliVowels[character]
+    } else if (character === 'ং' || character === 'ঁ') {
+      transliterated += 'n'
+    } else if (character === 'ঃ') {
+      transliterated += 'h'
+    } else {
+      transliterated += character
+    }
+  }
+
+  return bengaliConsonants[characters.at(-1)]
+    ? transliterated.replace(/a$/u, '')
+    : transliterated
+}
+
 function normalizePhoneticName(value) {
   return normalizeName(value)
     .replace(/aa/gu, 'a')
@@ -94,6 +147,11 @@ export function getContactName(text, contacts = contactDetails) {
   if (/[\u0900-\u097F]/u.test(text)) {
     textVariants.push(
       normalizeName(text.replace(/[\u0900-\u097F]+/gu, transliterateDevanagariWord)),
+    )
+  }
+  if (/[\u0980-\u09FF]/u.test(text)) {
+    textVariants.push(
+      normalizeName(text.replace(/[\u0980-\u09FF]+/gu, transliterateBengaliWord)),
     )
   }
   const tokenVariants = textVariants

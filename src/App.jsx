@@ -735,7 +735,7 @@ function App() {
 
   function sendMessage(text) {
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
-    const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current)
+    const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current, activeContact)
     const conversationMessages = [
       { id: window.crypto.randomUUID(), role: 'user', text, time },
       {

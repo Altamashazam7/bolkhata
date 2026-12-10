@@ -5,7 +5,10 @@ export function formatRupees(amount) {
 }
 
 export function parseAmount(text) {
-  const amountMatch = text.match(/(?:₹\s*|rs\.?\s*|inr\s*)?(-?\d[\d,]*(?:\.\d+)?)/i)
+  const normalizedDigits = text.replace(/[০-৯]/gu, (digit) =>
+    String(digit.charCodeAt(0) - '০'.charCodeAt(0)),
+  )
+  const amountMatch = normalizedDigits.match(/(?:₹\s*|rs\.?\s*|inr\s*)?(-?\d[\d,]*(?:\.\d+)?)/i)
   if (!amountMatch) return null
 
   const amount = Number(amountMatch[1].replace(/,/g, ''))
@@ -33,12 +36,55 @@ function containsPhrase(text, phrase) {
   )
 }
 
-export function parseMessage(text, ledger, transactions, contacts) {
+const intentPhrases = {
+  loan: [
+    'liya', 'liye', 'lia', 'borrowed', 'udhaar li', 'karz li', 'took',
+    'udhaar karaya', 'udhaar karwaya', 'उधार लिए', 'उधार लिया', 'उधार ली',
+    'उधार कराया', 'उधार करवाया', 'लिहलस', 'लिहले', 'लिहलें',
+    'लेले', 'लेलस', 'लेलें', 'उधार लेले', 'उधार लेलस',
+    'उधार लिहलस', 'उधार लिहले', 'उधार लिहलें', 'धार लिहलस',
+    'कर्जा लिहलस', 'कर्जा लेले', 'धार', 'ধার নিল', 'ধার নিলে',
+    'ধার', 'ধার নিয়েছে', 'ধার নিলেন', 'ধার করল',
+  ],
+  repayment: [
+    'wapas', 'chuka', 'lota', 'paid back', 'repaid', 'returned',
+    'jama kiya', 'jama karaya', 'jama karwaya', 'jama kar diya',
+    'jama hua', 'जमा किए', 'जमा किया', 'जमा कराया', 'जमा करवाया',
+    'जमा कर दिया', 'जमा हुआ', 'জমা', 'জমা দিল', 'জমা দিলে',
+    'জমা দিয়েছে', 'জমা দিলেন', 'জমা করল', 'জমা করেছে',
+    'परिशोध कइलस', 'जमा कइलस', 'जमा कइले', 'जमा कइलें',
+    'जमा कइल', 'जमा कइलन', 'जमा देलस', 'जमा देले',
+    'जमा करलस', 'जमा करले', 'भरलस', 'लौटवलस', 'फेरत कइलस',
+    'परिशोध करलस', 'परिशोध कइलस', 'परিশোধ করল', 'ফেরত দিল',
+    'পরিশোধ করল',
+  ],
+  balance: [
+    'kitna', 'kitne', 'baaki', 'balance', 'due', 'owe', 'owed',
+    'bacha', 'baki', 'कितना', 'कितने', 'बाकी', 'कितना बाकी बा',
+    'बाकी कतना बा', 'कतना बाकी बा', 'बाकी बा', 'कितना बा',
+    'बाकी बताव', 'कितना बाकी रह गइल', 'কত বাকি',
+    'বাকি কত', 'কত টাকা বাকি', 'বাকি', 'কত',
+  ],
+  summary: [
+    'आज का हिसाब', 'aaj ka hisaab', 'aaj ka hisab', "today's summary",
+    'आज के हिसाब', 'आज के लेन-देन', 'आज के लेन देन',
+    'आज के हिसाब-किताब', 'आज के हिसाब बताव', 'आज के हिसाब देखाईं',
+    'आज के खाता', 'आज के हिसाब किताब',
+    'আজকের হিসাব', 'আজকের হিসাবটা', 'আজকের লেনদেন',
+  ],
+}
+
+function matchesIntent(text, intent) {
+  return intentPhrases[intent].some((phrase) =>
+    containsPhrase(text, normalizeName(phrase)),
+  )
+}
+
+export function parseMessage(text, ledger, transactions, contacts, activeContact) {
   const normalized = text.toLocaleLowerCase()
   const normalizedCommand = normalizeName(text)
-  const summaryPhrases = ['आज का हिसाब', 'aaj ka hisaab', 'aaj ka hisab', "today's summary"]
   const isDailySummary =
-    summaryPhrases.some((phrase) => containsPhrase(normalizedCommand, normalizeName(phrase))) ||
+    matchesIntent(normalizedCommand, 'summary') ||
     /\baaj\b.*\bhisaab\b|\bhisaab\b.*\baaj\b/i.test(normalized)
 
   if (isDailySummary) {
@@ -64,17 +110,15 @@ export function parseMessage(text, ledger, transactions, contacts) {
     }
   }
 
-  const contact = getContactName(text, contacts)
+  const isBalanceQuestion =
+    matchesIntent(normalizedCommand, 'balance') && parseAmount(text) === null
+  const contact = getContactName(text, contacts) || (isBalanceQuestion ? activeContact : undefined)
   if (!contact) {
     return {
       kind: 'reply',
       text: 'I couldn’t find that name in your khata. Try Ramesh, Sharma ji, or Geeta didi.',
     }
   }
-
-  const isBalanceQuestion =
-    /(kitna|kitne|baaki|balance|due|owe|owed|bacha|baki|कितना|कितने|बाकी)/i.test(normalized) &&
-    !/\d/.test(normalized)
 
   if (isBalanceQuestion) {
     return {
@@ -85,12 +129,8 @@ export function parseMessage(text, ledger, transactions, contacts) {
   }
 
   const amount = parseAmount(text)
-  const isLending =
-    /(liya|liye|lia|borrowed|udhaar li|karz li|took|udhaar karaya|udhaar karwaya|उधार लिए|उधार लिया|उधार ली|उधार कराया|उधार करवाया)/i
-      .test(normalized)
-  const isRepayment =
-    /(wapas|chuka|lota|paid back|repaid|returned|jama kiya|jama karaya|jama karwaya|jama kar diya|jama hua|जमा किए|जमा किया|जमा कराया|जमा करवाया|जमा कर दिया|जमा हुआ)/i
-      .test(normalized)
+  const isLending = matchesIntent(normalizedCommand, 'loan')
+  const isRepayment = matchesIntent(normalizedCommand, 'repayment')
   const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
 
   if (amount === null || amount === 0 || transactionType === 'unknown') {
