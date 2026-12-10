@@ -386,6 +386,7 @@ function App() {
   const [messages, setMessages] = useState(initialMessages)
   const [messagesLoading, setMessagesLoading] = useState(true)
   const [pdfExporter, setPdfExporter] = useState(null)
+  const [pdfExporting, setPdfExporting] = useState(false)
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
   const recognitionRef = useRef(null)
@@ -906,11 +907,12 @@ function App() {
     setNotice('')
   }
 
-  function downloadCurrentLedger() {
-    if (!activeCustomer || !pdfExporter) return
+  async function downloadCurrentLedger() {
+    if (!activeCustomer || !pdfExporter || pdfExporting) return
 
+    setPdfExporting(true)
     try {
-      pdfExporter({
+      await pdfExporter({
         customerName: activeCustomer.name,
         currentBalance: ledger[activeCustomer.name] ?? 0,
         transactions: transactions.filter(
@@ -922,6 +924,8 @@ function App() {
       setNotice('Could not download the ledger PDF. Please try again.')
       window.clearTimeout(noticeTimeoutRef.current)
       noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+    } finally {
+      setPdfExporting(false)
     }
   }
 
@@ -994,6 +998,7 @@ function App() {
       activeCustomer.phone,
       activeCustomer.name,
       ledger[activeCustomer.name] ?? 0,
+      shopProfile,
     )
     : null
 
@@ -1197,11 +1202,11 @@ function App() {
               type="button"
               aria-label="Download PDF"
               title="Download PDF"
-              disabled={!pdfExporter}
+              disabled={!pdfExporter || pdfExporting}
               onClick={downloadCurrentLedger}
             >
               <Icon name="download" size={16} />
-              <span>Download PDF</span>
+              <span>{pdfExporting ? 'Preparing PDF…' : 'Download PDF'}</span>
             </button>
           )}
           {reminderUrl && (
@@ -1286,12 +1291,13 @@ function App() {
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={pdfExporting}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
-                      downloadCurrentLedger()
+                      void downloadCurrentLedger()
                     }}
                   >
-                    Download PDF
+                    {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
                   </button>
                 )}
                 <button

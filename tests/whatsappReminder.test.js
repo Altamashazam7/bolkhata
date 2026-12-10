@@ -19,6 +19,18 @@ test('creates a WhatsApp reminder link with the required message', () => {
   ].join('\n'))
 })
 
+test('adds shop and UPI details when they are configured', () => {
+  const link = createWhatsAppReminderUrl('9876543210', 'Ramesh', 1200, {
+    shop_name: 'Mitra Kirana',
+    upi_id: 'mitra@upi',
+  })
+  const message = new URL(link).searchParams.get('text')
+
+  assert.ok(message.includes('Namaste Ramesh ji,'))
+  assert.ok(message.includes('Aapka ₹1,200 baaki hai.'))
+  assert.ok(message.endsWith('Shop: Mitra Kirana\n\nUPI ID: mitra@upi'))
+})
+
 test('returns no link when a phone number contains no digits', () => {
   assert.equal(createWhatsAppReminderUrl('  + - ', 'Ramesh', 0), null)
 })

@@ -1,5 +1,8 @@
 import { jsPDF } from 'jspdf'
 
+const devanagariFontUrl = new URL('./fonts/NotoSansDevanagari.ttf', import.meta.url)
+const bengaliFontUrl = new URL('./fonts/NotoSansBengali.ttf', import.meta.url)
+
 const dateFormatter = new Intl.DateTimeFormat('en-IN', {
   day: '2-digit',
   month: 'short',
@@ -31,20 +34,68 @@ function getFilename(customerName) {
   return `${safeName || 'customer'}-ledger.pdf`
 }
 
-export function createLedgerPdf({
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  const chunkSize = 0x8000
+
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+
+  return btoa(binary)
+}
+
+async function addCustomerNameFont(pdf, fontUrl, fontFile, fontName) {
+  const response = await fetch(fontUrl)
+  if (!response.ok) {
+    throw new Error(`Could not load the ${fontName} PDF font.`)
+  }
+
+  const fontBase64 = arrayBufferToBase64(await response.arrayBuffer())
+  pdf.addFileToVFS(fontFile, fontBase64)
+  pdf.addFont(fontFile, fontName, 'normal')
+}
+
+export async function createLedgerPdf({
   customerName,
   currentBalance,
   transactions,
   generatedAt = new Date(),
 }) {
   const pdf = new jsPDF()
+  const usesBengali = /[\u0980-\u09ff]/.test(customerName)
+  const usesDevanagari = /[\u0900-\u097f]/.test(customerName)
+  let customerNameFont = 'helvetica'
+
+  if (usesBengali) {
+    await addCustomerNameFont(pdf, bengaliFontUrl, 'NotoSansBengali.ttf', 'NotoSansBengali')
+    customerNameFont = 'NotoSansBengali'
+  } else if (usesDevanagari) {
+    await addCustomerNameFont(
+      pdf,
+      devanagariFontUrl,
+      'NotoSansDevanagari.ttf',
+      'NotoSansDevanagari',
+    )
+    customerNameFont = 'NotoSansDevanagari'
+  }
+
   const margin = 14
   const pageHeight = pdf.internal.pageSize.getHeight()
   const contentWidth = pdf.internal.pageSize.getWidth() - margin * 2
   let cursorY = 20
 
-  function writeLine(text, { fontSize = 10, bold = false, color = [47, 62, 52] } = {}) {
-    pdf.setFont('helvetica', bold ? 'bold' : 'normal')
+  function writeLine(
+    text,
+    {
+      fontName = 'helvetica',
+      fontSize = 10,
+      bold = false,
+      color = [47, 62, 52],
+    } = {},
+  ) {
+    pdf.setFont(fontName, bold && fontName === 'helvetica' ? 'bold' : 'normal')
     pdf.setFontSize(fontSize)
     pdf.setTextColor(...color)
     const lines = pdf.splitTextToSize(text, contentWidth)
@@ -71,7 +122,11 @@ export function createLedgerPdf({
   )
 
   writeLine('BolKhata Ledger', { fontSize: 18, bold: true, color: [29, 97, 63] })
-  writeLine(`Customer: ${customerName}`, { fontSize: 12, bold: true })
+  writeLine(`Customer: ${customerName}`, {
+    fontName: customerNameFont,
+    fontSize: 12,
+    bold: true,
+  })
   writeLine(`Current balance: ${formatPdfAmount(currentBalance)}`, { fontSize: 12, bold: true })
   writeLine(`Generated: ${formatPdfDate(generatedAt)}`, { color: [100, 116, 106] })
 
@@ -102,7 +157,7 @@ export function createLedgerPdf({
   return pdf
 }
 
-export function exportLedgerPdf(ledger) {
-  const pdf = createLedgerPdf(ledger)
+export async function exportLedgerPdf(ledger) {
+  const pdf = await createLedgerPdf(ledger)
   pdf.save(getFilename(ledger.customerName))
 }

@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { after, test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { createLedgerPdf } from '../src/pdf/exportLedgerPdf.js'
 
-test('creates a PDF with the customer, balance, date, summary, and transaction rows', () => {
-  const pdf = createLedgerPdf({
+const originalFetch = globalThis.fetch
+globalThis.fetch = async (url) => new Response(readFileSync(fileURLToPath(url)))
+after(() => {
+  globalThis.fetch = originalFetch
+})
+
+test('creates a PDF with the customer, balance, date, summary, and transaction rows', async () => {
+  const pdf = await createLedgerPdf({
     customerName: 'Ramesh Sharma',
     currentBalance: 1800,
     generatedAt: new Date('2026-12-09T08:00:00.000Z'),
@@ -37,14 +45,38 @@ test('creates a PDF with the customer, balance, date, summary, and transaction r
   }
 })
 
-test('creates a valid empty-ledger PDF summary', () => {
-  const content = createLedgerPdf({
+test('creates a valid empty-ledger PDF summary', async () => {
+  const content = (await createLedgerPdf({
     customerName: 'Geeta',
     currentBalance: 0,
     generatedAt: new Date('2026-12-09T08:00:00.000Z'),
     transactions: [],
-  }).output()
+  })).output()
 
   assert.ok(content.includes('Transactions: 0'))
   assert.ok(content.includes('No transactions recorded.'))
+})
+
+test('embeds a Unicode font for Devanagari customer names', async () => {
+  const content = (await createLedgerPdf({
+    customerName: 'रमेश',
+    currentBalance: 0,
+    transactions: [],
+  })).output()
+
+  assert.ok(content.includes('NotoSansDevanagari'))
+  assert.ok(content.includes('ToUnicode'))
+  assert.ok(content.toLowerCase().includes('0930'))
+})
+
+test('embeds a Unicode font for Bengali customer names', async () => {
+  const content = (await createLedgerPdf({
+    customerName: 'রাহুল',
+    currentBalance: 0,
+    transactions: [],
+  })).output()
+
+  assert.ok(content.includes('NotoSansBengali'))
+  assert.ok(content.includes('ToUnicode'))
+  assert.ok(content.toLowerCase().includes('09b0'))
 })

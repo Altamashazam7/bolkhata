@@ -1,6 +1,6 @@
 import { formatRupees } from './messageParser.js'
 
-export function createWhatsAppReminderUrl(phone, customerName, balance) {
+export function createWhatsAppReminderUrl(phone, customerName, balance, shopProfile) {
   if (typeof balance !== 'number' || !Number.isFinite(balance) || balance <= 0) return null
   if (typeof phone !== 'string') return null
 
@@ -23,7 +23,16 @@ export function createWhatsAppReminderUrl(phone, customerName, balance) {
     'Kripya suvidha anusar jama kar dein.',
     '',
     'Dhanyawaad.',
-  ].join('\n')
+  ]
+  const shopName = typeof shopProfile?.shop_name === 'string'
+    ? shopProfile.shop_name.trim()
+    : ''
+  const upiId = typeof shopProfile?.upi_id === 'string'
+    ? shopProfile.upi_id.trim()
+    : ''
 
-  return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`
+  if (shopName) message.push('', `Shop: ${shopName}`)
+  if (upiId) message.push('', `UPI ID: ${upiId}`)
+
+  return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message.join('\n'))}`
 }
