@@ -1,4 +1,8 @@
-import { getContactName, normalizeName } from './contactMatching.js'
+import {
+  CUSTOMER_CONFIRMATION_CONFIDENCE,
+  matchCustomer,
+  normalizeName,
+} from './contactMatching.js'
 import { isPositiveAmount } from './amounts.js'
 
 export function formatRupees(amount) {
@@ -94,6 +98,21 @@ function matchesIntent(text, intent) {
   )
 }
 
+function addMatchAudit(result, match, originalInput) {
+  const audit = {
+    originalInput,
+    matchedCustomerId: match.contact?.id ?? null,
+    confidence: match.confidence ?? 0,
+    matchMethod: match.matchMethod ?? 'not_found',
+    matchedText: match.matchedText ?? '',
+  }
+  Object.defineProperties(result, {
+    matchAudit: { value: audit, enumerable: false },
+    customerId: { value: audit.matchedCustomerId, enumerable: false },
+  })
+  return result
+}
+
 export function parseMessage(text, ledger, transactions, contacts, activeContact) {
   const normalized = text.toLocaleLowerCase()
   const normalizedCommand = normalizeName(text)
@@ -126,7 +145,56 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
 
   const isBalanceQuestion =
     matchesIntent(normalizedCommand, 'balance') && parseAmount(text) === null
-  const contact = getContactName(text, contacts) || (isBalanceQuestion ? activeContact : undefined)
+  const customerMatch = matchCustomer(text, contacts)
+  if (
+    customerMatch.status === 'ambiguous' &&
+    !(isBalanceQuestion && customerMatch.confidence < CUSTOMER_CONFIRMATION_CONFIDENCE)
+  ) {
+    const names = customerMatch.candidates.map(({ contact }) => contact.name).join(' or ')
+    return addMatchAudit({
+      kind: 'customer-picker',
+      text: `Which customer do you mean: ${names}?`,
+      customerMatches: customerMatch.candidates,
+      originalInput: text,
+      matchedText: customerMatch.matchedText,
+    }, customerMatch, text)
+  }
+
+  const amount = parseAmount(text)
+  const isLending = matchesIntent(normalizedCommand, 'loan')
+  const isRepayment = matchesIntent(normalizedCommand, 'repayment')
+  const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
+
+  if (customerMatch.status === 'identity-confirmation') {
+    return addMatchAudit({
+      kind: 'identity-confirmation',
+      text: `Did you mean ${customerMatch.contact.name}?`,
+      contact: customerMatch.contact.name,
+      customerId: customerMatch.contact.id,
+      amount,
+      transactionType,
+      confidence: customerMatch.confidence,
+      matchMethod: customerMatch.matchMethod,
+      matchedText: customerMatch.matchedText,
+      originalInput: text,
+    }, customerMatch, text)
+  }
+
+  const contact = customerMatch.status === 'matched'
+    ? customerMatch.contact.name
+    : (isBalanceQuestion ? activeContact : undefined)
+
+  if (customerMatch.status === 'create-suggested' && !isBalanceQuestion) {
+    return addMatchAudit({
+      kind: 'reply',
+      text: `I couldn't identify that customer with enough confidence. Create a new customer?`,
+      createCustomerSuggestion: {
+        suggestedName: customerMatch.matchedText || '',
+        confidence: customerMatch.confidence,
+      },
+    }, customerMatch, text)
+  }
+
   if (!contact) {
     return {
       kind: 'reply',
@@ -142,11 +210,6 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
     }
   }
 
-  const amount = parseAmount(text)
-  const isLending = matchesIntent(normalizedCommand, 'loan')
-  const isRepayment = matchesIntent(normalizedCommand, 'repayment')
-  const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
-
   if (amount !== null && !isPositiveAmount(amount)) {
     return {
       kind: 'reply',
@@ -161,5 +224,10 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
     }
   }
 
-  return { kind: 'confirmation', contact, amount, transactionType }
+  return addMatchAudit({
+    kind: 'confirmation',
+    contact,
+    amount,
+    transactionType,
+  }, customerMatch, text)
 }

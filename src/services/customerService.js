@@ -1,7 +1,7 @@
 import { customerRepository } from '../repositories/customerRepository.js'
 
-export function getCustomers() {
-  return customerRepository.getAll()
+export function getCustomers(expectedUserId) {
+  return customerRepository.getAll(expectedUserId)
 }
 
 export function createCustomer(customer, expectedUserId) {

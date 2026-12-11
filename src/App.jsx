@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { parseMessage, formatRupees } from './messageParser'
-import { contactDetails, normalizeName } from './contactMatching'
+import { contactDetails, detectSourceLanguage, normalizeName } from './contactMatching'
 import { buildLedger } from './ledger.js'
 import {
   confirmConversationHistoryClear,
@@ -18,7 +18,16 @@ import {
 } from './services/customerService.js'
 import { getCustomerBalance } from './services/balanceService.js'
 import { clearMessages, getMessages, saveMessages, updateMessage } from './services/messageService.js'
-import { createTransaction, getTransactions } from './services/transactionService.js'
+import {
+  createTransaction,
+  deleteTransaction,
+  getTransactions,
+} from './services/transactionService.js'
+import {
+  confirmCustomerAlias,
+  recordCustomerMatch,
+} from './services/customerIdentityService.js'
+import { getAuditCustomerId } from './customerIdentity.js'
 import { getAuthSession, logout, subscribeToAuthChanges } from './services/authService.js'
 import { getShopProfile } from './services/shopProfileService.js'
 import {
@@ -28,6 +37,7 @@ import {
   ShopProfileScreen,
 } from './components/AccountScreens.jsx'
 import { createWhatsAppReminderUrl } from './whatsappReminder.js'
+import { canUndoTransaction, createUndoDeadline } from './transactionUndo.js'
 import './App.css'
 
 const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
@@ -113,9 +123,17 @@ function Avatar({ initials, color, size = 'regular' }) {
   return <div className={`avatar avatar-${color} avatar-${size}`}>{initials}</div>
 }
 
-function ConfirmationCard({ message, onConfirm, onCancel }) {
-  const { contact, amount, transactionType, status, ignoredAmount } = message
+function ConfirmationCard({ message, onConfirm, onCancel, onUndo, undoNow }) {
+  const {
+    contact,
+    amount,
+    transactionType,
+    status,
+    ignoredAmount,
+    undoExpiresAt,
+  } = message
   const isPending = status === undefined
+  const canUndo = status === 'confirmed' && canUndoTransaction(undoExpiresAt, undoNow)
   const description =
     transactionType === 'repayment'
       ? `${contact} ne ${formatRupees(amount)} jama kiya`
@@ -140,17 +158,77 @@ function ConfirmationCard({ message, onConfirm, onCancel }) {
         <p className="confirmation-status">
           <Icon name="check" size={14} />
           <span>
-            {status === 'confirmed' ? 'Added to khata' : 'Entry cancelled'}
+            {status === 'confirmed'
+              ? 'Added to khata'
+              : status === 'undone'
+                ? 'Entry undone'
+                : 'Entry cancelled'}
             {status === 'confirmed' && ignoredAmount > 0 &&
               ` · ${formatRupees(ignoredAmount)} extra ignored`}
           </span>
         </p>
       )}
+      {canUndo && (
+        <div className="confirmation-actions">
+          <button type="button" className="button-cancel" onClick={onUndo}>Undo</button>
+        </div>
+      )}
     </div>
   )
 }
 
-function MessageBubble({ message, onConfirm, onCancel }) {
+function IdentityConfirmationCard({ message, onConfirm, onCancel }) {
+  return (
+    <div className="confirmation-card">
+      <div className="confirmation-heading">
+        <span className="confirmation-icon"><Icon name="book" size={18} /></span>
+        <span>Confirm customer</span>
+      </div>
+      <strong>{message.text}</strong>
+      <p>This spelling will be remembered for next time.</p>
+      <div className="confirmation-actions">
+        <button type="button" className="button-confirm" onClick={onConfirm}>Yes</button>
+        <button type="button" className="button-cancel" onClick={onCancel}>No</button>
+      </div>
+    </div>
+  )
+}
+
+function CustomerPickerCard({ message, onSelect }) {
+  return (
+    <div className="confirmation-card">
+      <div className="confirmation-heading">
+        <span className="confirmation-icon"><Icon name="book" size={18} /></span>
+        <span>Choose customer</span>
+      </div>
+      <strong>Which customer did you mean?</strong>
+      <div className="customer-picker">
+        {message.customerMatches.map(({ contact, confidence }) => (
+          <button
+            key={contact.id ?? contact.name}
+            type="button"
+            onClick={() => onSelect(contact)}
+          >
+            <span>{contact.name}</span>
+            <small>{confidence}% match</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function MessageBubble({
+  message,
+  onConfirm,
+  onCancel,
+  onUndo,
+  onIdentityConfirm,
+  onIdentityCancel,
+  onCustomerSelect,
+  onCreateCustomer,
+  undoNow,
+}) {
   const isAssistant = message.role === 'assistant'
 
   return (
@@ -162,9 +240,31 @@ function MessageBubble({ message, onConfirm, onCancel }) {
             message={message}
             onConfirm={() => onConfirm(message.id)}
             onCancel={() => onCancel(message.id)}
+            onUndo={() => onUndo(message.id)}
+            undoNow={undoNow}
+          />
+        ) : message.kind === 'identity-confirmation' ? (
+          <IdentityConfirmationCard
+            message={message}
+            onConfirm={() => onIdentityConfirm(message.id)}
+            onCancel={() => onIdentityCancel(message.id)}
+          />
+        ) : message.kind === 'customer-picker' ? (
+          <CustomerPickerCard
+            message={message}
+            onSelect={(customer) => onCustomerSelect(message.id, customer)}
           />
         ) : (
           <p>{message.text}</p>
+        )}
+        {message.createCustomerSuggestion && (
+          <button
+            type="button"
+            className="customer-primary customer-suggestion-button"
+            onClick={() => onCreateCustomer(message.createCustomerSuggestion.suggestedName)}
+          >
+            Create new customer
+          </button>
         )}
         {message.balance && (
           <div className="balance-result">
@@ -387,11 +487,13 @@ function App() {
   const [messagesLoading, setMessagesLoading] = useState(true)
   const [pdfExporter, setPdfExporter] = useState(null)
   const [pdfExporting, setPdfExporting] = useState(false)
+  const [undoNow, setUndoNow] = useState(0)
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
   const recognitionRef = useRef(null)
   const parserContactsRef = useRef([])
   const noticeTimeoutRef = useRef(null)
+  const undoTimeoutRef = useRef(null)
   const messageWrites = useRef(Promise.resolve())
   const authUserIdRef = useRef(null)
 
@@ -450,7 +552,7 @@ function App() {
   const parserContacts = useMemo(
     () => customers.map((customer) => ({
       ...customer,
-      aliases: contactDetails.find((contact) => contact.name === customer.name)?.aliases ?? [],
+      aliases: customer.aliases ?? customer.customer_aliases ?? [],
     })),
     [customers],
   )
@@ -496,7 +598,7 @@ function App() {
     if (!authenticatedUserId) return
 
     let active = true
-    Promise.all([getTransactions(), getCustomers()])
+    Promise.all([getTransactions(), getCustomers(authenticatedUserId)])
       .then(async ([storedTransactions, storedCustomers]) => {
         if (!active) return
         const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
@@ -774,6 +876,21 @@ function App() {
   function sendMessage(text) {
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
     const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current, activeContact)
+    const matchAudit = parsed.matchAudit
+    const matchedCustomerId = getAuditCustomerId(matchAudit)
+    void recordCustomerMatch({
+      originalInput: matchAudit?.originalInput ?? text,
+      matchedCustomerId,
+      confidence: matchAudit?.confidence ??
+        parsed.customerMatches?.[0]?.confidence ??
+        0,
+      matchMethod: matchAudit?.matchMethod ??
+        parsed.customerMatches?.[0]?.matchMethod ??
+        'not_found',
+    }, authenticatedUserId).catch((error) => {
+      console.error('Failed to record customer match:', error)
+      setNotice('Could not save customer match details.')
+    })
     const customerId = getConversationCustomerId(parsed, activeContact, customers)
     const conversationMessages = [
       { id: window.crypto.randomUUID(), role: 'user', text, time, customerId },
@@ -793,6 +910,115 @@ function App() {
       'Could not save this message to conversation history.',
     )
     speakResponse(parsed)
+  }
+
+  function updateCustomersWithAlias(alias) {
+    const updateCustomerAliases = (customer) =>
+      customer.id === alias.customer_id
+        ? {
+          ...customer,
+          aliases: [
+            ...(customer.aliases ?? customer.customer_aliases ?? [])
+              .filter((entry) => entry.normalized_alias !== alias.normalized_alias),
+            alias,
+          ],
+        }
+        : customer
+
+    setCustomers((current) => current.map(updateCustomerAliases))
+    setAllCustomers((current) => current.map(updateCustomerAliases))
+  }
+
+  async function confirmCustomerIdentity(id, selectedCustomer) {
+    const identityMessage = messages.find((message) => message.id === id)
+    if (!identityMessage || identityMessage.status !== undefined) return
+
+    const customer =
+      selectedCustomer ??
+      customers.find((entry) => entry.id === identityMessage.customerId) ??
+      customers.find((entry) => entry.name === identityMessage.contact)
+    const alias = identityMessage.matchedText?.trim()
+    if (!customer || !alias) {
+      setNotice('Could not confirm this customer. Please try again.')
+      return
+    }
+
+    try {
+      const savedAlias = await confirmCustomerAlias({
+        customerId: customer.id,
+        alias,
+        sourceLanguage: detectSourceLanguage(identityMessage.originalInput ?? alias),
+      }, authenticatedUserId)
+      updateCustomersWithAlias(savedAlias)
+    } catch (error) {
+      console.error('Failed to learn customer alias:', error)
+      setNotice('Could not remember this customer spelling. Please try again.')
+      return
+    }
+
+    let resolvedMessage
+    if (identityMessage.amount !== null && identityMessage.transactionType !== 'unknown') {
+      resolvedMessage = {
+        ...identityMessage,
+        kind: 'confirmation',
+        text: undefined,
+        customerId: customer.id,
+        contact: customer.name,
+        status: undefined,
+      }
+    } else if (identityMessage.transactionType === 'unknown') {
+      const balance = ledger[customer.name] ?? 0
+      resolvedMessage = {
+        ...identityMessage,
+        kind: 'reply',
+        text: `${customer.name} ka ${formatRupees(balance)} baaki hai.`,
+        customerId: customer.id,
+        contact: customer.name,
+        balance: { contact: customer.name, amount: balance },
+      }
+    } else {
+      resolvedMessage = {
+        ...identityMessage,
+        kind: 'reply',
+        text: 'Tell me who and how much, like “Ramesh ne 500 udhaar liye”.',
+        customerId: customer.id,
+        contact: customer.name,
+      }
+    }
+
+    setMessages((current) => current.map((message) =>
+      message.id === id ? resolvedMessage : message,
+    ))
+    queueMessageWrite(
+      () => updateMessage(resolvedMessage, authenticatedUserId),
+      'Could not save the customer confirmation.',
+    )
+    setActiveContact(customer.name)
+  }
+
+  function cancelCustomerIdentity(id) {
+    const identityMessage = messages.find((message) => message.id === id)
+    if (!identityMessage || identityMessage.status !== undefined) return
+    const cancelledMessage = {
+      ...identityMessage,
+      kind: 'reply',
+      text: 'Theek hai, customer change nahi kiya.',
+      status: 'cancelled',
+    }
+    setMessages((current) => current.map((message) =>
+      message.id === id ? cancelledMessage : message,
+    ))
+    queueMessageWrite(
+      () => updateMessage(cancelledMessage, authenticatedUserId),
+      'Could not save the customer cancellation.',
+    )
+  }
+
+  function openCreateCustomerSuggestion(name) {
+    setCustomerDialog({
+      mode: 'create',
+      customer: name ? { name } : null,
+    })
   }
 
   async function confirmEntry(id) {
@@ -822,17 +1048,30 @@ function App() {
     }
 
     setTransactions((current) => [...current, savedTransaction])
+    const undoExpiresAt = createUndoDeadline()
     setMessages((current) => current.map((message) =>
       message.id === id
-        ? { ...message, amount: appliedAmount, ignoredAmount, status: 'confirmed' }
+        ? {
+          ...message,
+          amount: appliedAmount,
+          ignoredAmount,
+          status: 'confirmed',
+          transactionId: savedTransaction.id,
+          undoExpiresAt,
+        }
         : message,
     ))
+    setUndoNow(new Date().getTime())
+    window.clearTimeout(undoTimeoutRef.current)
+    undoTimeoutRef.current = window.setTimeout(() => setUndoNow(Date.now()), 30_000)
     queueMessageWrite(
       () => updateMessage({
         ...transaction,
         amount: appliedAmount,
         ignoredAmount,
         status: 'confirmed',
+        transactionId: savedTransaction.id,
+        undoExpiresAt,
       }, authenticatedUserId),
       'Could not update the saved conversation.',
     )
@@ -859,6 +1098,59 @@ function App() {
           : `Ho gaya! ${transaction.contact} ka khata update kar diya.`,
       kind: 'reply',
     }, transaction.customerId)
+  }
+
+  async function undoEntry(id) {
+    const transactionMessage = messages.find((message) => message.id === id)
+    if (
+      !transactionMessage ||
+      transactionMessage.status !== 'confirmed' ||
+      !transactionMessage.transactionId ||
+      !canUndoTransaction(transactionMessage.undoExpiresAt)
+    ) {
+      setNotice('The undo window has ended.')
+      return
+    }
+
+    try {
+      await deleteTransaction(transactionMessage.transactionId, authenticatedUserId)
+    } catch (error) {
+      console.error('Failed to undo transaction:', error)
+      setNotice('Could not undo this transaction. Please try again.')
+      return
+    }
+
+    setTransactions((current) =>
+      current.filter((transaction) => transaction.id !== transactionMessage.transactionId),
+    )
+    const undoneMessage = {
+      ...transactionMessage,
+      status: 'undone',
+      undoExpiresAt: null,
+    }
+    setMessages((current) => current.map((message) =>
+      message.id === id ? undoneMessage : message,
+    ))
+    queueMessageWrite(
+      () => updateMessage(undoneMessage, authenticatedUserId),
+      'Could not save the transaction undo.',
+    )
+
+    try {
+      const updatedBalance = await getCustomerBalance(transactionMessage.customerId)
+      setLedger((current) => ({
+        ...current,
+        [transactionMessage.contact]: updatedBalance,
+      }))
+    } catch (error) {
+      console.error('Failed to refresh balance after undo:', error)
+      setNotice('The transaction was undone, but the balance could not be refreshed.')
+    }
+
+    addAssistantMessage({
+      text: `${transactionMessage.contact} ka entry undo kar diya.`,
+      kind: 'reply',
+    }, transactionMessage.customerId)
   }
 
   function cancelEntry(id) {
@@ -953,6 +1245,9 @@ function App() {
       const pendingConfirmation = [...visibleMessages].reverse().find(
         (message) => message.kind === 'confirmation' && message.status === undefined,
       )
+      const pendingIdentity = [...visibleMessages].reverse().find(
+        (message) => message.kind === 'identity-confirmation',
+      )
 
       setDraft('')
       if (
@@ -965,6 +1260,16 @@ function App() {
         ['nahi', 'नहीं', 'नही', 'no'].includes(normalizedTranscript)
       ) {
         cancelEntry(pendingConfirmation.id)
+      } else if (
+        pendingIdentity &&
+        ['haan', 'हाँ', 'हां', 'yes', 'sahi hai', 'सही है'].includes(normalizedTranscript)
+      ) {
+        void confirmCustomerIdentity(pendingIdentity.id)
+      } else if (
+        pendingIdentity &&
+        ['nahi', 'नहीं', 'नही', 'no'].includes(normalizedTranscript)
+      ) {
+        cancelCustomerIdentity(pendingIdentity.id)
       } else {
         sendMessage(transcript)
       }
@@ -1344,6 +1649,12 @@ function App() {
                 message={message}
                 onConfirm={confirmEntry}
                 onCancel={cancelEntry}
+                onUndo={undoEntry}
+                onIdentityConfirm={confirmCustomerIdentity}
+                onIdentityCancel={cancelCustomerIdentity}
+                onCustomerSelect={confirmCustomerIdentity}
+                onCreateCustomer={openCreateCustomerSuggestion}
+                undoNow={undoNow}
               />
             ))}
           </div>

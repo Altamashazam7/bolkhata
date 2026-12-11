@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getContactName } from '../src/contactMatching.js'
+import { getContactName, matchCustomer } from '../src/contactMatching.js'
 
 test('matches canonical English names regardless of case', () => {
   assert.equal(getContactName('Ramesh'), 'Ramesh')
@@ -42,4 +42,97 @@ test('matches database customer names spoken in Bengali script', () => {
 
   assert.equal(getContactName('অমিত ১০০০ টাকা ধার নিল', customers), 'Amit')
   assert.equal(getContactName('রাহুল ৫০০ টাকা জমা দিল', customers), 'Rahul')
+})
+
+test('matches Hindi, Latin, and phonetic variants without hardcoded aliases', () => {
+  const customers = [{ name: 'Mahfooz' }]
+  const variants = [
+    'Mahfooz',
+    'महफूज',
+    'mahfuz',
+    'mahfooj',
+    'Mahfoz',
+    'মাহফুজ',
+  ]
+
+  for (const variant of variants) {
+    const match = matchCustomer(variant, customers)
+    assert.equal(match.status, 'matched')
+    assert.equal(match.contact.name, 'Mahfooz')
+    assert.ok(match.confidence > 90)
+  }
+})
+
+test('matches transliterated customer names inside transaction phrases', () => {
+  const customers = [{ name: 'Mahfooz' }]
+
+  assert.equal(
+    getContactName('महफूज ने 500 उधार लिया', customers),
+    'Mahfooz',
+  )
+  assert.equal(
+    getContactName('মাহফুজ ৫০০ টাকা ধার নিল', customers),
+    'Mahfooz',
+  )
+})
+
+test('reports ambiguity when multiple high-confidence customers are close', () => {
+  const customers = [{ name: 'Mahfooz' }, { name: 'Mahfuz' }]
+  const match = matchCustomer('महफूज', customers)
+
+  assert.equal(match.status, 'ambiguous')
+  assert.deepEqual(
+    match.candidates.map(({ contact }) => contact.name).sort(),
+    ['Mahfooz', 'Mahfuz'],
+  )
+})
+
+test('offers a new customer when no customer clears the confidence threshold', () => {
+  const match = matchCustomer('Completely unrelated', [{ name: 'Mahfooz' }])
+
+  assert.equal(match.status, 'create-suggested')
+  assert.ok(match.confidence < 90)
+})
+
+test('requires explicit identity confirmation between 90 and 95 percent', () => {
+  const match = matchCustomer(
+    'Abdul Rahkan',
+    [{ name: 'Abdul Rahman' }],
+  )
+
+  assert.equal(match.status, 'identity-confirmation')
+  assert.ok(match.confidence >= 90)
+  assert.ok(match.confidence < 95)
+})
+
+test('learned aliases resolve immediately and increase their usage count', () => {
+  const customers = [{
+    id: 'customer-mahfooz',
+    name: 'Mahfooz',
+    aliases: [{
+      alias: 'महफूज',
+      normalized_alias: 'महफ ज',
+      usage_count: 2,
+      confirmed: true,
+    }],
+  }]
+
+  const match = matchCustomer('महफूज', customers)
+
+  assert.equal(match.status, 'matched')
+  assert.equal(match.matchMethod, 'learned_alias')
+  assert.equal(match.contact.id, 'customer-mahfooz')
+  assert.ok(match.confidence >= 95)
+})
+
+test('matches a customer by phone before name-based methods', () => {
+  const match = matchCustomer(
+    '9876543210 ne 500 udhaar liya',
+    [{ id: 'customer-phone', name: 'Amit', phone: '+91 98765-43210' }],
+  )
+
+  assert.equal(match.status, 'matched')
+  assert.equal(match.matchMethod, 'phone')
+  assert.equal(match.contact.id, 'customer-phone')
+  assert.equal(match.confidence, 100)
 })

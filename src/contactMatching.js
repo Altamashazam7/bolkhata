@@ -1,8 +1,12 @@
 export const contactDetails = [
-  { name: 'Ramesh', aliases: ['रमेश', 'रमेस'], initials: 'R', color: 'mint', note: 'Last active today' },
-  { name: 'Sharma ji', aliases: ['शर्मा जी'], initials: 'S', color: 'peach', note: 'Last active yesterday' },
-  { name: 'Geeta didi', aliases: ['गीता दीदी'], initials: 'G', color: 'lavender', note: 'Last active Monday' },
+  { name: 'Ramesh', initials: 'R', color: 'mint', note: 'Last active today' },
+  { name: 'Sharma ji', initials: 'S', color: 'peach', note: 'Last active yesterday' },
+  { name: 'Geeta didi', initials: 'G', color: 'lavender', note: 'Last active Monday' },
 ]
+
+const AUTO_SELECT_CONFIDENCE = 95
+export const CUSTOMER_CONFIRMATION_CONFIDENCE = 90
+const AMBIGUITY_CONFIDENCE_GAP = 5
 
 export function normalizeName(value) {
   return value
@@ -41,7 +45,7 @@ function transliterateDevanagariWord(word) {
   for (let index = 0; index < characters.length; index += 1) {
     let character = characters[index]
     const nuktaCharacter = `${character}़`
-    if (devanagariConsonants[nuktaCharacter]) {
+    if (characters[index + 1] === '़' && devanagariConsonants[nuktaCharacter]) {
       character = nuktaCharacter
       index += 1
     }
@@ -82,7 +86,7 @@ const bengaliConsonants = {
   ত: 't', থ: 'th', দ: 'd', ধ: 'dh', ন: 'n',
   প: 'p', ফ: 'ph', ব: 'b', ভ: 'bh', ম: 'm',
   য: 'j', য়: 'y', র: 'r', ল: 'l', শ: 'sh',
-  ষ: 'sh', স: 's', হ: 'h', ড়: 'r', ঢ়: 'rh',
+  ষ: 'sh', স: 's', হ: 'h', 'ড়': 'r', 'ঢ়': 'rh',
 }
 
 const bengaliVowels = {
@@ -128,38 +132,289 @@ function transliterateBengaliWord(word) {
     : transliterated
 }
 
-function normalizePhoneticName(value) {
-  return normalizeName(value)
-    .replace(/aa/gu, 'a')
-    .replace(/ii|ee/gu, 'i')
-    .replace(/uu|oo/gu, 'u')
+function transliterateScriptText(value) {
+  return value
+    .replace(/[\u0900-\u097F]+/gu, transliterateDevanagariWord)
+    .replace(/[\u0980-\u09FF]+/gu, transliterateBengaliWord)
 }
 
-function containsName(textTokens, name) {
-  const nameTokens = normalizePhoneticName(name).split(' ')
-  return textTokens.some((_, start) =>
-    nameTokens.every((token, offset) => textTokens[start + offset] === token),
+function getNameVariants(value) {
+  const normalized = normalizeName(value)
+  const transliterated = normalizeName(transliterateScriptText(value))
+  return [...new Set([normalized, transliterated].filter(Boolean))]
+}
+
+function normalizePhoneticName(value) {
+  const normalized = normalizeName(transliterateScriptText(value))
+  const consonantKey = normalized
+    .replace(/ph/gu, 'f')
+    .replace(/kh|gh/gu, (value) => value[0])
+    .replace(/chh?/gu, 'c')
+    .replace(/sh/gu, 's')
+    .replace(/(?:aa|ee|ii|oo|uu)/gu, (value) => value[0])
+    .replace(/[z]/gu, 'j')
+    .replace(/[q]/gu, 'k')
+    .replace(/[v]/gu, 'b')
+    .replace(/([aeiou])(?=.)/gu, '')
+    .replace(/(.)\1+/gu, '$1')
+
+  return consonantKey
+}
+
+function levenshteinDistance(left, right) {
+  if (left === right) return 0
+  if (!left.length) return right.length
+  if (!right.length) return left.length
+
+  const previous = Array.from({ length: right.length + 1 }, (_, index) => index)
+  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+    const current = [leftIndex]
+    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+      current[rightIndex] = Math.min(
+        current[rightIndex - 1] + 1,
+        previous[rightIndex] + 1,
+        previous[rightIndex - 1] + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1),
+      )
+    }
+    previous.splice(0, previous.length, ...current)
+  }
+
+  return previous[right.length]
+}
+
+function similarity(left, right) {
+  if (!left || !right) return 0
+  if (left === right) return 1
+  return 1 - levenshteinDistance(left, right) / Math.max(left.length, right.length)
+}
+
+function getTextWindows(textVariants, wordCount) {
+  const windows = []
+  for (const variant of textVariants) {
+    const tokens = variant.split(' ').filter(Boolean)
+    for (let size = Math.max(1, wordCount - 1); size <= wordCount + 1; size += 1) {
+      for (let start = 0; start <= tokens.length - size; start += 1) {
+        windows.push(tokens.slice(start, start + size).join(' '))
+      }
+    }
+  }
+  return [...new Set(windows)]
+}
+
+function getAliasValue(alias) {
+  return typeof alias === 'string' ? alias : alias?.alias
+}
+
+function getAliasConfidence(alias) {
+  if (typeof alias === 'string') return 100
+  const usageCount = Number(alias?.usage_count ?? 0)
+  return Math.min(100, 95 + usageCount)
+}
+
+function scoreCandidate(textVariants, candidate, method) {
+  const candidateVariants = getNameVariants(candidate)
+  const wordCount = candidateVariants[0].split(' ').length
+  const comparisonVariants = method === 'exact_normalized'
+    ? [textVariants[0]]
+    : method === 'transliteration'
+      ? [textVariants[1] ?? textVariants[0]]
+      : textVariants
+  const textWindows = getTextWindows(comparisonVariants, wordCount)
+  let best = { confidence: 0, matchMethod: method, matchedText: '' }
+
+  for (const candidateVariant of candidateVariants) {
+    const candidatePhonetic = normalizePhoneticName(candidateVariant)
+    for (const textWindow of textWindows) {
+      if (candidateVariant === textWindow) {
+        best = { confidence: 100, matchMethod: method, matchedText: textWindow }
+        continue
+      }
+
+      if (method === 'exact_normalized' || method === 'transliteration') {
+        continue
+      }
+
+      const textPhonetic = normalizePhoneticName(textWindow)
+      const phoneticSimilarity = similarity(candidatePhonetic, textPhonetic)
+      const normalizedSimilarity = similarity(candidateVariant, textWindow)
+      const confidence = Math.round(Math.max(
+        phoneticSimilarity,
+        normalizedSimilarity,
+      ) * 100)
+      if (confidence > best.confidence) {
+        best = { confidence, matchMethod: method, matchedText: textWindow }
+      }
+    }
+  }
+
+  return best
+}
+
+function getPhoneCandidates(text) {
+  return [...text.matchAll(/\d[\d\s-]{7,}\d/gu)]
+    .map(([phone]) => normalizePhone(phone))
+}
+
+function normalizePhone(phone) {
+  const digits = phone.replace(/\D/gu, '')
+  return digits.length === 12 && digits.startsWith('91')
+    ? digits.slice(2)
+    : digits
+}
+
+function getCustomerCandidates(text, contact) {
+  const textVariants = getNameVariants(text)
+  const learnedAliases = (contact.aliases ?? [])
+    .map((alias) => ({
+      value: getAliasValue(alias),
+      confidence: getAliasConfidence(alias),
+    }))
+    .filter(({ value }) => value)
+  const candidates = []
+
+  for (const alias of learnedAliases) {
+    const score = scoreCandidate(textVariants, alias.value, 'learned_alias')
+    if (score.confidence > 0) {
+      candidates.push({
+        ...score,
+        confidence: score.confidence === 100 ? alias.confidence : score.confidence,
+      })
+    }
+  }
+
+  const phones = getPhoneCandidates(text)
+  const contactPhone = contact.phone ? normalizePhone(contact.phone) : ''
+  if (contactPhone && phones.includes(contactPhone)) {
+    candidates.push({ confidence: 100, matchMethod: 'phone' })
+  }
+
+  const exactScore = scoreCandidate(textVariants, contact.name, 'exact_normalized')
+  candidates.push(exactScore)
+
+  const transliteratedScore = scoreCandidate(
+    textVariants,
+    contact.name,
+    'transliteration',
   )
+  if (transliteratedScore.confidence > exactScore.confidence) {
+    candidates.push(transliteratedScore)
+  }
+
+  const phoneticScore = scoreCandidate(textVariants, contact.name, 'phonetic')
+  if (phoneticScore.confidence > transliteratedScore.confidence) {
+    candidates.push(phoneticScore)
+  }
+
+  const fuzzyScore = scoreCandidate(textVariants, contact.name, 'fuzzy')
+  if (fuzzyScore.confidence > phoneticScore.confidence) {
+    candidates.push(fuzzyScore)
+  }
+
+  return candidates
+}
+
+export function matchCustomer(text, contacts = contactDetails) {
+  if (typeof text !== 'string' || !text.trim()) {
+    return { status: 'not-found', confidence: 0, matchMethod: null, candidates: [] }
+  }
+
+  const allCandidates = contacts
+    .flatMap((contact) =>
+      getCustomerCandidates(text, contact).map((candidate) => ({
+        contact,
+        ...candidate,
+      })),
+    )
+    .sort((left, right) =>
+      methodPriority(left.matchMethod) - methodPriority(right.matchMethod) ||
+      right.confidence - left.confidence,
+    )
+  const positiveCandidates = allCandidates.filter(({ confidence }) => confidence > 0)
+  const candidatePool = positiveCandidates.length ? positiveCandidates : allCandidates
+  const seenCustomers = new Set()
+  const candidates = candidatePool
+    .filter((candidate) => {
+      const key = candidate.contact.id ?? candidate.contact.name
+      if (seenCustomers.has(key)) return false
+      seenCustomers.add(key)
+      return true
+    })
+    .sort((left, right) =>
+      methodPriority(left.matchMethod) - methodPriority(right.matchMethod) ||
+      right.confidence - left.confidence,
+    )
+
+  if (!candidates.length) {
+    return { status: 'not-found', confidence: 0, matchMethod: null, candidates: [] }
+  }
+
+  const rankedCandidates = candidates
+  const topConfidence = rankedCandidates[0].confidence
+  const topMethod = rankedCandidates[0].matchMethod
+  const closeCandidates = rankedCandidates.filter(
+    ({ matchMethod }) => matchMethod === topMethod,
+  ).filter(
+    ({ confidence }) => topConfidence - confidence <= AMBIGUITY_CONFIDENCE_GAP,
+  )
+
+  if (closeCandidates.length > 1) {
+    return {
+      status: 'ambiguous',
+      confidence: topConfidence,
+      matchMethod: candidates[0].matchMethod,
+      candidates: closeCandidates,
+    }
+  }
+
+  if (topConfidence >= AUTO_SELECT_CONFIDENCE) {
+    return {
+      status: 'matched',
+      contact: rankedCandidates[0].contact,
+      confidence: topConfidence,
+      matchMethod: topMethod,
+      matchedText: rankedCandidates[0].matchedText,
+      candidates: rankedCandidates,
+    }
+  }
+
+  if (topConfidence >= CUSTOMER_CONFIRMATION_CONFIDENCE) {
+    return {
+      status: 'identity-confirmation',
+      contact: rankedCandidates[0].contact,
+      confidence: topConfidence,
+      matchMethod: topMethod,
+      matchedText: rankedCandidates[0].matchedText,
+      candidates: rankedCandidates,
+    }
+  }
+
+  return {
+    status: 'create-suggested',
+    confidence: topConfidence,
+    matchMethod: topMethod,
+    matchedText: rankedCandidates[0].matchedText,
+    candidates: rankedCandidates,
+  }
+}
+
+function methodPriority(method) {
+  return {
+    learned_alias: 0,
+    phone: 1,
+    exact_normalized: 2,
+    transliteration: 3,
+    phonetic: 4,
+    fuzzy: 5,
+  }[method] ?? 6
 }
 
 export function getContactName(text, contacts = contactDetails) {
-  const textVariants = [normalizeName(text)]
-  if (/[\u0900-\u097F]/u.test(text)) {
-    textVariants.push(
-      normalizeName(text.replace(/[\u0900-\u097F]+/gu, transliterateDevanagariWord)),
-    )
-  }
-  if (/[\u0980-\u09FF]/u.test(text)) {
-    textVariants.push(
-      normalizeName(text.replace(/[\u0980-\u09FF]+/gu, transliterateBengaliWord)),
-    )
-  }
-  const tokenVariants = textVariants
-    .map((variant) => variant.split(' ').filter(Boolean).map(normalizePhoneticName))
+  const match = matchCustomer(text, contacts)
+  return match.status === 'matched' ? match.contact.name : undefined
+}
 
-  return contacts.find(({ name, aliases = [] }) =>
-    [name, ...aliases].some((alias) =>
-      tokenVariants.some((textTokens) => containsName(textTokens, alias)),
-    ),
-  )?.name
+export function detectSourceLanguage(text) {
+  if (/[\u0980-\u09FF]/u.test(text)) return 'bangla'
+  if (/[\u0900-\u097F]/u.test(text)) return 'devanagari'
+  return 'latin'
 }

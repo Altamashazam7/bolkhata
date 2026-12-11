@@ -83,4 +83,18 @@ export const transactionRepository = {
 
     return mapTransaction(data)
   },
+
+  async delete(id, expectedUserId) {
+    const userId = await getAuthenticatedUserId(expectedUserId)
+    const { data, error } = await supabase
+      .from('transactions')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', userId)
+      .select(transactionSelection)
+      .single()
+
+    if (error) throw error
+    return mapTransaction(data)
+  },
 }

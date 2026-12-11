@@ -158,3 +158,36 @@ test('daily summary commands always return the summary card data', () => {
     }, command)
   }
 })
+
+test('auto-selects a transliterated customer above the confidence threshold', () => {
+  const parserContacts = [{ name: 'Mahfooz' }]
+  const result = parseMessage(
+    'महफूज ने 500 उधार लिया',
+    { Mahfooz: 0 },
+    [],
+    parserContacts,
+  )
+
+  assert.deepEqual(result, {
+    kind: 'confirmation',
+    contact: 'Mahfooz',
+    amount: 500,
+    transactionType: 'loan',
+  })
+})
+
+test('asks for a customer only when multiple high-confidence matches exist', () => {
+  const result = parseMessage(
+    'महफूज ने 500 उधार लिया',
+    { Mahfooz: 0, Mahfuz: 0 },
+    [],
+    [{ name: 'Mahfooz' }, { name: 'Mahfuz' }],
+  )
+
+  assert.equal(result.kind, 'customer-picker')
+  assert.deepEqual(
+    result.customerMatches.map(({ contact }) => contact.name).sort(),
+    ['Mahfooz', 'Mahfuz'],
+  )
+  assert.equal(result.originalInput, 'महफूज ने 500 उधार लिया')
+})
