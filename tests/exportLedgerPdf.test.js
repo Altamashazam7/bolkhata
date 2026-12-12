@@ -101,6 +101,22 @@ test('embeds a Unicode font for Devanagari customer names', async () => {
   assert.ok(content.toLowerCase().includes('0930'))
 })
 
+test('downloaded Hindi ledgers retain embedded Devanagari text', async () => {
+  let downloadedContent
+  await exportLedgerPdf({
+    customerName: 'रमेश',
+    currentBalance: -50,
+    transactions: [],
+  }, (pdf) => {
+    downloadedContent = pdf.output()
+  })
+
+  assert.ok(downloadedContent.includes('NotoSansDevanagari'))
+  assert.ok(downloadedContent.includes('ToUnicode'))
+  assert.ok(downloadedContent.toLowerCase().includes('0930'))
+  assert.equal(formatBalance(-50), 'Advance ₹50')
+})
+
 test('embeds a Unicode font for Bengali customer names', async () => {
   const content = (await createLedgerPdf({
     customerName: 'রাহুল',

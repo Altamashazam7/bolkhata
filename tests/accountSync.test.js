@@ -4,14 +4,27 @@ import test from 'node:test'
 import { createAccountSyncChannel } from '../src/accountSync.js'
 import { buildLedger } from '../src/ledger.js'
 
-test('refreshes other tabs for the same account without notifying another account', async () => {
+test('refreshes other tabs for the same account without notifying another account', async (t) => {
+  if (typeof globalThis.BroadcastChannel !== 'function') {
+    t.skip('BroadcastChannel is unavailable in this test runtime.')
+    return
+  }
+
   let firstTabRefreshes = 0
   let sameAccountRefreshes = 0
   let otherAccountRefreshes = 0
+  let resolveSameAccountRefresh
+  const sameAccountRefresh = new Promise((resolve) => {
+    resolveSameAccountRefresh = resolve
+  })
   const firstTab = createAccountSyncChannel('user-1', () => { firstTabRefreshes += 1 })
-  const sameAccountTab = createAccountSyncChannel('user-1', () => { sameAccountRefreshes += 1 })
+  const sameAccountTab = createAccountSyncChannel('user-1', () => {
+    sameAccountRefreshes += 1
+    resolveSameAccountRefresh()
+  })
   const otherAccountTab = createAccountSyncChannel('user-2', () => { otherAccountRefreshes += 1 })
 
+  let timeout
   if (!firstTab || !sameAccountTab || !otherAccountTab) {
     firstTab?.close()
     sameAccountTab?.close()
@@ -21,12 +34,18 @@ test('refreshes other tabs for the same account without notifying another accoun
 
   try {
     firstTab.announceUpdate()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await Promise.race([
+      sameAccountRefresh,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Timed out waiting for the account update.')), 1000)
+      }),
+    ])
 
     assert.equal(firstTabRefreshes, 0)
     assert.equal(sameAccountRefreshes, 1)
     assert.equal(otherAccountRefreshes, 0)
   } finally {
+    clearTimeout(timeout)
     firstTab.close()
     sameAccountTab.close()
     otherAccountTab.close()

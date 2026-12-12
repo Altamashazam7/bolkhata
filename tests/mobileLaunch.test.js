@@ -21,6 +21,7 @@ test('mobile menu exposes customer search, archive, restore, history, and PDF ac
   assert.match(styles, /\.chat-header\s*>\s*\.reset-button,[\s\S]*?\.chat-header\s*>\s*\.chat-date\s*\{\s*display:\s*none;/)
   assert.match(appSource, /className="reset-button download-pdf-button"[\s\S]*?onClick=\{downloadCurrentLedger\}/)
   assert.match(appSource, /void downloadCurrentLedger\(\)/)
+  assert.match(appSource, /disabled=\{!pdfExporter \|\| pdfExporting \|\| ledgerSyncing\}/)
 })
 
 test('customer menu stays within the viewport at supported mobile widths', () => {

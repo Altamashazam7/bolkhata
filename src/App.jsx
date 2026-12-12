@@ -1939,7 +1939,7 @@ function App() {
                 {activeCustomer && (
                   <button
                     type="button"
-                    disabled={pdfExporting || ledgerSyncing}
+                    disabled={!pdfExporter || pdfExporting || ledgerSyncing}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       void downloadCurrentLedger()
