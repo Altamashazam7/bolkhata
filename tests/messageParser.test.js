@@ -104,6 +104,32 @@ test('parses integers, decimals, and comma-separated amounts', () => {
       transactionType: 'loan',
     }, phrase)
   }
+
+  test('supports natural shopkeeper shorthand and comma-formatted amounts', () => {
+    const cases = [
+      ['Ramesh 300 udhar', 300, 'loan'],
+      ['Ramesh jama 100', 100, 'repayment'],
+      ['Ramesh ko 150 ka saman diya', 150, 'loan'],
+      ['Ramesh ne 1,00,000 udhar liye', 100000, 'loan'],
+    ]
+
+    for (const [phrase, amount, transactionType] of cases) {
+      assert.deepEqual(parseMessage(phrase, ledger, []), {
+        kind: 'confirmation',
+        contact: 'Ramesh',
+        amount,
+        transactionType,
+      }, phrase)
+    }
+  })
+
+  test('recognizes common all-customer summary language', () => {
+    for (const phrase of ['Sabka hisaab batao', 'Total kitna baaki hai']) {
+      const result = parseMessage(phrase, ledger, [])
+      assert.equal(result.kind, 'reply', phrase)
+      assert.ok(result.text, phrase)
+    }
+  })
 })
 
 test('parses negative amounts for validation but refuses to create negative entries', () => {

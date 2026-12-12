@@ -181,9 +181,103 @@
 
 .contact-heading {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   padding: 0 22px 10px;
+}
+
+.contact-heading > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customer-search {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 0 18px 14px;
+  padding: 0 11px;
+  color: #738078;
+  background: #f6f8f6;
+  border: 1px solid #e5ebe6;
+  border-radius: 10px;
+}
+
+.customer-search input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  color: #293a30;
+  background: transparent;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 12px;
+}
+
+.customer-search input::placeholder {
+  color: #8c9890;
+}
+
+.customer-list-empty {
+  margin: 12px;
+  color: #849189;
+  font-size: 12px;
+  text-align: center;
+}
+
+.archived-customers {
+  max-height: 132px;
+  overflow-y: auto;
+  margin: 8px 10px 10px;
+  padding: 10px;
+  background: #f8faf8;
+  border: 1px solid #e8ede9;
+  border-radius: 10px;
+}
+
+.archived-customers > strong {
+  display: block;
+  margin-bottom: 7px;
+  color: #69776e;
+  font-size: 10px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.archived-customers > div {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.archived-customers span {
+  min-width: 0;
+  overflow: hidden;
+  color: #526159;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archived-customers button {
+  flex: 0 0 auto;
+  padding: 5px 7px;
+  color: var(--green);
+  background: #edf7f0;
+  border: 0;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
 }
 
 .add-contact {
@@ -1109,6 +1203,17 @@
   line-height: 1.55;
 }
 
+.customer-dialog-warning {
+  margin: 0;
+  padding: 10px 12px;
+  color: #895b20;
+  background: #fff7e8;
+  border: 1px solid #f1dec1;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .customer-dialog-error {
   margin: 0;
   color: #a33d3d;
@@ -1136,6 +1241,80 @@
 .customer-dialog-actions button:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.transaction-history-dialog {
+  width: min(620px, 100%);
+}
+
+.transaction-history-list {
+  max-height: 440px;
+  overflow-y: auto;
+}
+
+.transaction-history-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid #edf0ed;
+}
+
+.transaction-history-row > div:first-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.transaction-history-row strong {
+  color: #293a30;
+  font-size: 14px;
+}
+
+.transaction-history-row span,
+.transaction-history-row small {
+  color: #7b897f;
+  font-size: 11px;
+}
+
+.transaction-history-actions,
+.transaction-edit-fields {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.transaction-history-actions button,
+.transaction-edit-fields button {
+  min-height: 32px;
+  padding: 0 8px;
+  color: #526159;
+  background: #f7faf7;
+  border: 1px solid #e3e9e4;
+  border-radius: 7px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.transaction-history-actions button:disabled,
+.transaction-edit-fields button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.transaction-edit-fields select,
+.transaction-edit-fields input {
+  width: 94px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 7px;
+  border: 1px solid #dce4de;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 11px;
 }
 
 .customer-secondary {

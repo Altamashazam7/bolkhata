@@ -86,5 +86,19 @@ export function createCustomerRepository({
       if (error) throw error
       return data
     },
+
+    async restore(id, expectedUserId) {
+      const userId = await authenticateUser(expectedUserId)
+      const { data, error } = await client
+        .from('customers')
+        .update({ archived: false })
+        .eq('id', id)
+        .eq('user_id', userId)
+        .select('*')
+        .single()
+
+      if (error) throw error
+      return data
+    },
   }
 }

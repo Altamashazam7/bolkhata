@@ -5,13 +5,14 @@ export function buildLedger(customers, transactions, defaults = {}) {
   const customerNames = new Set()
 
   for (const customer of customers) {
-    if (customer.archived) continue
     customerNames.add(customer.name)
     ledger[customer.name] = 0
   }
 
   for (const transaction of transactions) {
     if (!customerNames.has(transaction.contact)) continue
+    if (transaction.deletedAt || transaction.deleted_at ||
+      transaction.reversedAt || transaction.reversed_at) continue
     if (!isPositiveAmount(transaction.amount)) {
       throw new Error('Cannot build a ledger from an invalid transaction amount.')
     }

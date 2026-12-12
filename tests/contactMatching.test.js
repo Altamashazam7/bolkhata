@@ -87,6 +87,26 @@ test('reports ambiguity when multiple high-confidence customers are close', () =
   )
 })
 
+test('reports ambiguity for all required similar-name pairs', () => {
+  const pairs = [
+    ['Ramesh', 'Ramesh Gupta'],
+    ['Amit', 'Amit Kumar'],
+    ['Rahul', 'Rahul Sharma'],
+  ]
+
+  for (const [shortName, fullName] of pairs) {
+    const match = matchCustomer(fullName, [
+      { id: shortName, name: shortName },
+      { id: fullName, name: fullName },
+    ])
+    assert.equal(match.status, 'ambiguous', fullName)
+    assert.deepEqual(
+      match.candidates.map(({ contact }) => contact.name).sort(),
+      [shortName, fullName],
+    )
+  }
+})
+
 test('offers a new customer when no customer clears the confidence threshold', () => {
   const match = matchCustomer('Completely unrelated', [{ name: 'Mahfooz' }])
 

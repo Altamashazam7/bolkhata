@@ -4,9 +4,18 @@ import {
   normalizeName,
 } from './contactMatching.js'
 import { isPositiveAmount } from './amounts.js'
+import { isTransactionActive } from './transactionManagement.js'
 
 export function formatRupees(amount) {
   return `₹${amount.toLocaleString('en-IN')}`
+}
+
+export function formatBalance(amount) {
+  const formatted = Math.abs(amount).toLocaleString('en-IN', {
+    minimumFractionDigits: Number.isInteger(Math.abs(amount)) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })
+  return amount < 0 ? `Advance ₹${formatted}` : `₹${formatted}`
 }
 
 export function parseAmount(text) {
@@ -18,7 +27,7 @@ export function parseAmount(text) {
     return String(digitCode - zeroCode)
   })
   const amountMatch = normalizedDigits.match(
-    /(?:^|[^\p{L}\p{N}.,-])(?:₹\s*|rs\.?\s*|inr\s*)?(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d.,])/iu,
+    /(?:^|[^\p{L}\p{N}.,-])(?:₹\s*|rs\.?\s*|inr\s*)?(-?(?:\d{1,3}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d.,])/iu,
   )
   if (!amountMatch) return null
 
@@ -32,10 +41,25 @@ export function parseAmount(text) {
 
 function getTodayTransactions(transactions) {
   const today = new Date()
-  return transactions.filter((transaction) => {
+  return transactions.filter(isTransactionActive).filter((transaction) => {
     const date = new Date(transaction.createdAt)
     return date.toDateString() === today.toDateString()
   })
+}
+
+export function buildTodaySummary(transactions) {
+  const entries = getTodayTransactions(transactions)
+  return {
+    entries,
+    loanTotal: entries.reduce(
+      (total, transaction) => total + (transaction.transactionType === 'loan' ? transaction.amount : 0),
+      0,
+    ),
+    repaymentTotal: entries.reduce(
+      (total, transaction) => total + (transaction.transactionType === 'repayment' ? transaction.amount : 0),
+      0,
+    ),
+  }
 }
 
 function containsPhrase(text, phrase) {
@@ -50,6 +74,7 @@ function containsPhrase(text, phrase) {
 const intentPhrases = {
   loan: [
     'liya', 'liye', 'lia', 'borrowed', 'udhaar li', 'karz li', 'took',
+    'udhar', 'saman diya',
     'udhaar karaya', 'udhaar karwaya', 'उधार लिए', 'उधार लिया', 'उधार ली',
     'उधार कराया', 'उधार करवाया', 'लिहलस', 'लिहले', 'लिहलें',
     'लेले', 'लेलस', 'लेलें', 'उधार लेले', 'उधार लेलस',
@@ -61,6 +86,7 @@ const intentPhrases = {
   ],
   repayment: [
     'wapas', 'chuka', 'lota', 'paid back', 'repaid', 'returned',
+    'jama',
     'jama kiya', 'jama karaya', 'jama karwaya', 'jama kar diya',
     'jama hua', 'जमा किए', 'जमा किया', 'जमा कराया', 'जमा करवाया',
     'जमा कर दिया', 'जमा हुआ', 'জমা', 'জমা দিল', 'জমা দিলে',
@@ -89,6 +115,7 @@ const intentPhrases = {
     'আজকের হিসাব', 'আজকের হিসাবটা', 'আজকের লেনদেন',
     'आज का हिसाब बता', 'आज का हिसाब बताओ', 'आज का हिसाब बताइयो',
     'आज का लेनदेन', 'आज का लेन-देन', 'आज का लेन देन',
+    'sabka hisaab batao', 'total kitna baaki hai',
   ],
 }
 
@@ -120,19 +147,23 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
     matchesIntent(normalizedCommand, 'summary') ||
     /\baaj\b.*\bhisaab\b|\bhisaab\b.*\baaj\b/i.test(normalized)
 
-  if (isDailySummary) {
-    const todayTransactions = getTodayTransactions(transactions)
-    const todaySummary = {
-      entries: todayTransactions,
-      loanTotal: todayTransactions.reduce(
-        (total, transaction) => total + (transaction.transactionType === 'loan' ? transaction.amount : 0),
-        0,
-      ),
-      repaymentTotal: todayTransactions.reduce(
-        (total, transaction) => total + (transaction.transactionType === 'repayment' ? transaction.amount : 0),
-        0,
-      ),
+  const isAllCustomerSummary =
+    matchesIntent(normalizedCommand, 'summary') &&
+    /(?:sabka|total)/u.test(normalizedCommand)
+
+  if (isAllCustomerSummary) {
+    const outstanding = Object.values(ledger)
+      .reduce((total, balance) => total + (balance > 0 ? balance : 0), 0)
+    return {
+      kind: 'reply',
+      text: `Sabka total baaki ${formatRupees(outstanding)} hai.`,
+      allSummary: { outstanding },
     }
+  }
+
+  if (isDailySummary) {
+    const todaySummary = buildTodaySummary(transactions)
+    const todayTransactions = todaySummary.entries
 
     return {
       kind: 'reply',
@@ -205,7 +236,7 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   if (isBalanceQuestion) {
     return {
       kind: 'reply',
-      text: `${contact} ka ${formatRupees(ledger[contact])} baaki hai.`,
+      text: `${contact} ka ${formatBalance(ledger[contact])}${ledger[contact] < 0 ? ' hai.' : ' baaki hai.'}`,
       balance: { contact, amount: ledger[contact] },
     }
   }

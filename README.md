@@ -76,6 +76,21 @@ Useful checks:
 ```sh
 npm run build
 npm run lint
+npm test
+npm run bench:hardening
+```
+
+## Release verification
+
+Release verification fails if the production migration history, deployed build
+commit, or deployed migration fingerprint drifts from the source checkout.
+Set the following variables before running it:
+
+```sh
+export RELEASE_DEPLOYMENT_URL="https://your-production-host.example"
+export SUPABASE_PROJECT_REF="your-project-ref"
+export SUPABASE_ACCESS_TOKEN="your-management-api-token"
+npm run verify:release
 ```
 
 ## Docker

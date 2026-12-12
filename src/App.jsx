@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { parseMessage, formatRupees } from './messageParser'
+import { formatBalance, parseMessage, formatRupees } from './messageParser'
 import { contactDetails, detectSourceLanguage, normalizeName } from './contactMatching'
 import { buildLedger } from './ledger.js'
 import {
@@ -14,6 +14,7 @@ import {
   archiveCustomer,
   createCustomer,
   getCustomers,
+  restoreCustomer,
   updateCustomer,
 } from './services/customerService.js'
 import { getCustomerBalance } from './services/balanceService.js'
@@ -21,7 +22,10 @@ import { clearMessages, getMessages, saveMessages, updateMessage } from './servi
 import {
   createTransaction,
   deleteTransaction,
+  editTransaction,
   getTransactions,
+  reverseTransaction,
+  undoTransaction,
 } from './services/transactionService.js'
 import {
   confirmCustomerAlias,
@@ -38,6 +42,12 @@ import {
 } from './components/AccountScreens.jsx'
 import { createWhatsAppReminderUrl } from './whatsappReminder.js'
 import { canUndoTransaction, createUndoDeadline } from './transactionUndo.js'
+import { buildUserMessage } from './conversationInput.js'
+import { resolveCustomerSelection } from './customerSelection.js'
+import { filterCustomers } from './customerSearch.js'
+import { getOutstandingTotal, isTransactionActive } from './transactionManagement.js'
+import { isValidIndianMobile, normalizeIndianMobile } from './validation.js'
+import { isPositiveAmount } from './amounts.js'
 import './App.css'
 
 const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
@@ -150,7 +160,14 @@ function ConfirmationCard({ message, onConfirm, onCancel, onUndo, undoNow }) {
         <>
           <p>Sahi hai?</p>
           <div className="confirmation-actions">
-            <button type="button" className="button-confirm" onClick={onConfirm}>Haan</button>
+            <button
+              type="button"
+              className="button-confirm"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onConfirm}
+            >
+              Haan
+            </button>
             <button type="button" className="button-cancel" onClick={onCancel}>Nahi</button>
           </div>
         </>
@@ -269,7 +286,13 @@ function MessageBubble({
         {message.balance && (
           <div className="balance-result">
             <span>{message.balance.contact} ka baaki</span>
-            <strong>{formatRupees(message.balance.amount)}</strong>
+            <strong>{formatBalance(message.balance.amount)}</strong>
+          </div>
+        )}
+        {message.allSummary && (
+          <div className="balance-result">
+            <span>Sabka outstanding</span>
+            <strong>{formatRupees(message.allSummary.outstanding)}</strong>
           </div>
         )}
         {message.todaySummary && (
@@ -313,7 +336,7 @@ function Composer({
   function submitMessage(event) {
     event.preventDefault()
     if (disabled || !draft.trim()) return
-    onSend(draft.trim())
+    onSend(draft)
     setDraft('')
   }
 
@@ -363,12 +386,20 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
       setError('Please enter a customer name.')
       return
     }
+    if (!isArchive && phone.trim() && !isValidIndianMobile(phone)) {
+      setError('Enter a valid 10-digit Indian mobile number, with optional +91 or 91 prefix.')
+      return
+    }
     setSaving(true)
     try {
       if (isArchive) {
         await onArchive(customer)
       } else {
-        await onSave({ id: customer?.id, name: name.trim(), phone: phone.trim() || null })
+        await onSave({
+          id: customer?.id,
+          name: name.trim(),
+          phone: phone.trim() ? normalizeIndianMobile(phone) : null,
+        })
       }
       onClose()
     } catch (saveError) {
@@ -408,8 +439,13 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
         {isArchive ? (
           <form onSubmit={submit}>
             <p className="customer-dialog-copy">
-              Archive {customer.name}? They will be removed from your chats, but their transactions will remain saved.
+              Archive {customer.name}? They will be removed from your active chats, but their transactions and outstanding balance will remain saved.
             </p>
+            {(dialog.balance ?? 0) > 0 && (
+              <p className="customer-dialog-warning">
+                This customer still owes {formatRupees(dialog.balance)}.
+              </p>
+            )}
             {error && <p className="customer-dialog-error" role="alert">{error}</p>}
             <div className="customer-dialog-actions">
               <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
@@ -460,6 +496,111 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
   )
 }
 
+function TransactionHistoryDialog({ customer, transactions, onClose, onAction }) {
+  const [editingId, setEditingId] = useState(null)
+  const [amount, setAmount] = useState('')
+  const [transactionType, setTransactionType] = useState('loan')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  function beginEdit(transaction) {
+    setEditingId(transaction.id)
+    setAmount(String(transaction.amount))
+    setTransactionType(transaction.transactionType)
+    setError('')
+  }
+
+  async function saveEdit(transaction) {
+    const parsedAmount = Number(amount)
+    if (!isPositiveAmount(parsedAmount)) {
+      setError('Enter an amount greater than zero.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await onAction('edit', transaction, {
+        customerId: transaction.customerId,
+        amount: parsedAmount,
+        transactionType,
+      })
+      setEditingId(null)
+    } catch (actionError) {
+      setError(actionError.message || 'Could not edit this transaction.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function performAction(action, transaction) {
+    if (action === 'delete' && !window.confirm('Delete this transaction permanently from the active ledger?')) return
+    if (action === 'reverse' && !window.confirm('Reverse this transaction?')) return
+    setSaving(true)
+    setError('')
+    try {
+      await onAction(action, transaction)
+    } catch (actionError) {
+      setError(actionError.message || 'Could not update this transaction.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="customer-dialog-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget && !saving) onClose()
+    }}>
+      <section className="customer-dialog transaction-history-dialog" role="dialog" aria-modal="true">
+        <div className="customer-dialog-heading">
+          <h2>{customer.name} transaction history</h2>
+          <button type="button" className="customer-dialog-close" onClick={onClose} disabled={saving}>×</button>
+        </div>
+        <div className="transaction-history-list">
+          {transactions.length === 0 ? (
+            <p className="customer-dialog-copy">No transactions yet.</p>
+          ) : transactions.map((transaction) => {
+            const active = isTransactionActive(transaction)
+            return (
+              <div className="transaction-history-row" key={transaction.id}>
+                <div>
+                  <strong>{formatRupees(transaction.amount)}</strong>
+                  <span>{transaction.transactionType === 'loan' ? 'Udhaar' : 'Jama'}</span>
+                  <small>{new Date(transaction.createdAt).toLocaleString('en-IN')}</small>
+                  {!active && <small>{transaction.deletedAt ? 'Deleted' : 'Reversed'}</small>}
+                </div>
+                {editingId === transaction.id ? (
+                  <div className="transaction-edit-fields">
+                    <select value={transactionType} onChange={(event) => setTransactionType(event.target.value)}>
+                      <option value="loan">Udhaar</option>
+                      <option value="repayment">Jama</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={amount}
+                      onChange={(event) => setAmount(event.target.value)}
+                    />
+                    <button type="button" disabled={saving} onClick={() => void saveEdit(transaction)}>Save</button>
+                    <button type="button" disabled={saving} onClick={() => setEditingId(null)}>Cancel</button>
+                  </div>
+                ) : (
+                  <div className="transaction-history-actions">
+                    <button type="button" disabled={!active || saving} onClick={() => beginEdit(transaction)}>Edit</button>
+                    <button type="button" disabled={!active || saving} onClick={() => void performAction('reverse', transaction)}>Reverse</button>
+                    <button type="button" disabled={!active || saving} onClick={() => void performAction('delete', transaction)}>Delete</button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {error && <p className="customer-dialog-error" role="alert">{error}</p>}
+      </section>
+    </div>
+  )
+}
+
 function App() {
   const [authUser, setAuthUser] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
@@ -481,7 +622,9 @@ function App() {
   const [listening, setListening] = useState(false)
   const [notice, setNotice] = useState('')
   const [customerDialog, setCustomerDialog] = useState(null)
+  const [transactionHistoryCustomerId, setTransactionHistoryCustomerId] = useState(null)
   const [customerMenuId, setCustomerMenuId] = useState(null)
+  const [customerSearch, setCustomerSearch] = useState('')
   const [mobileCustomerMenuOpen, setMobileCustomerMenuOpen] = useState(false)
   const [messages, setMessages] = useState(initialMessages)
   const [messagesLoading, setMessagesLoading] = useState(true)
@@ -509,6 +652,8 @@ function App() {
         setTransactions([])
         setCustomers([])
         setAllCustomers([])
+        setCustomerSearch('')
+        setTransactionHistoryCustomerId(null)
         setLedger(initialLedger)
         setMessages(initialMessages)
         setMessagesLoading(true)
@@ -565,6 +710,12 @@ function App() {
   const activeCustomer = customers.find((customer) => customer.name === activeContact)
   const activeCustomerId = activeCustomer?.id
   const legacyCustomerId = customers[0]?.id
+  const archivedCustomers = allCustomers.filter((customer) => customer.archived)
+  const visibleCustomers = filterCustomers(customers, customerSearch)
+  const visibleArchivedCustomers = filterCustomers(archivedCustomers, customerSearch)
+  const transactionHistoryCustomer = allCustomers.find(
+    (customer) => customer.id === transactionHistoryCustomerId,
+  )
   const visibleMessages = getCustomerConversationMessages(
     messages,
     activeCustomerId,
@@ -602,7 +753,7 @@ function App() {
       .then(async ([storedTransactions, storedCustomers]) => {
         if (!active) return
         const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
-        const storedLedger = buildLedger(activeCustomers, storedTransactions, initialLedger)
+        const storedLedger = buildLedger(storedCustomers, storedTransactions, initialLedger)
         setTransactions(storedTransactions)
         setAllCustomers(storedCustomers)
         setCustomers(activeCustomers)
@@ -786,6 +937,9 @@ function App() {
     if (duplicate) throw new Error('A customer with this name already exists.')
 
     let savedCustomer
+    const previousCustomer = id
+      ? allCustomers.find((customer) => customer.id === id)
+      : null
     try {
       savedCustomer = id
         ? await updateCustomer(id, { name: trimmedName, phone }, authenticatedUserId)
@@ -796,6 +950,12 @@ function App() {
       }
       console.error('Failed to save customer:', error)
       throw new Error('Could not save this customer. Please try again.')
+    }
+    if (previousCustomer) {
+      savedCustomer = {
+        ...savedCustomer,
+        aliases: previousCustomer.aliases ?? previousCustomer.customer_aliases ?? [],
+      }
     }
 
     setAllCustomers((current) => id
@@ -810,7 +970,6 @@ function App() {
       return
     }
 
-    const previousCustomer = allCustomers.find((customer) => customer.id === id)
     if (!previousCustomer) return
 
     const previousName = previousCustomer.name
@@ -868,9 +1027,30 @@ function App() {
     setMessagesLoading(true)
     setCustomers(remainingCustomers)
     setCustomerMenuId(null)
+    setTransactionHistoryCustomerId(null)
     if (activeContact === customer.name) {
       setActiveContact(remainingCustomers[0]?.name ?? '')
     }
+  }
+
+  async function restoreSelectedCustomer(customer) {
+    let restoredCustomer
+    try {
+      restoredCustomer = await restoreCustomer(customer.id, authenticatedUserId)
+    } catch (error) {
+      console.error('Failed to restore customer:', error)
+      throw new Error('Could not restore this customer. Please try again.')
+    }
+
+    const customerWithAliases = {
+      ...restoredCustomer,
+      aliases: customer.aliases ?? customer.customer_aliases ?? [],
+    }
+    setAllCustomers((current) => current.map((entry) =>
+      entry.id === customer.id ? customerWithAliases : entry,
+    ))
+    setCustomers((current) => [...current, customerWithAliases])
+    setActiveContact(customerWithAliases.name)
   }
 
   function sendMessage(text) {
@@ -893,7 +1073,7 @@ function App() {
     })
     const customerId = getConversationCustomerId(parsed, activeContact, customers)
     const conversationMessages = [
-      { id: window.crypto.randomUUID(), role: 'user', text, time, customerId },
+      buildUserMessage({ id: window.crypto.randomUUID(), text, time, customerId }),
       {
         id: window.crypto.randomUUID(),
         role: 'assistant',
@@ -933,10 +1113,10 @@ function App() {
     const identityMessage = messages.find((message) => message.id === id)
     if (!identityMessage || identityMessage.status !== undefined) return
 
-    const customer =
-      selectedCustomer ??
-      customers.find((entry) => entry.id === identityMessage.customerId) ??
-      customers.find((entry) => entry.name === identityMessage.contact)
+    const customer = selectedCustomer
+      ? resolveCustomerSelection(identityMessage, selectedCustomer, allCustomers)
+      : allCustomers.find((entry) => entry.id === identityMessage.customerId) ??
+        allCustomers.find((entry) => entry.name === identityMessage.contact)
     const alias = identityMessage.matchedText?.trim()
     if (!customer || !alias) {
       setNotice('Could not confirm this customer. Please try again.')
@@ -944,6 +1124,14 @@ function App() {
     }
 
     try {
+      if (selectedCustomer) {
+        await recordCustomerMatch({
+          originalInput: identityMessage.originalInput ?? '',
+          matchedCustomerId: customer.id,
+          confidence: 100,
+          matchMethod: 'user_selection',
+        }, authenticatedUserId)
+      }
       const savedAlias = await confirmCustomerAlias({
         customerId: customer.id,
         alias,
@@ -971,7 +1159,7 @@ function App() {
       resolvedMessage = {
         ...identityMessage,
         kind: 'reply',
-        text: `${customer.name} ka ${formatRupees(balance)} baaki hai.`,
+        text: `${customer.name} ka ${formatBalance(balance)}${balance < 0 ? ' hai.' : ' baaki hai.'}`,
         customerId: customer.id,
         contact: customer.name,
         balance: { contact: customer.name, amount: balance },
@@ -1025,18 +1213,22 @@ function App() {
     const transaction = messages.find((message) => message.id === id)
     if (!transaction || transaction.status !== undefined || resolvedTransactions.current.has(id)) return
     resolvedTransactions.current.add(id)
-    const currentBalance = ledger[transaction.contact]
-    const appliedAmount = transaction.transactionType === 'repayment'
-      ? Math.min(transaction.amount, currentBalance)
-      : transaction.amount
-    const ignoredAmount = transaction.amount - appliedAmount
+    const appliedAmount = transaction.amount
+    const ignoredAmount = 0
+    const customer = allCustomers.find((entry) => entry.id === transaction.customerId)
+    if (!customer) {
+      resolvedTransactions.current.delete(id)
+      setNotice('Could not identify the customer for this transaction.')
+      return
+    }
 
     let savedTransaction
     try {
       savedTransaction = await createTransaction({
-        contact: transaction.contact,
+        customerId: customer.id,
         amount: appliedAmount,
         transactionType: transaction.transactionType,
+        idempotencyKey: transaction.id,
       }, authenticatedUserId)
     } catch (error) {
       resolvedTransactions.current.delete(id)
@@ -1047,7 +1239,9 @@ function App() {
       return
     }
 
-    setTransactions((current) => [...current, savedTransaction])
+    const updatedTransactions = [...transactions, savedTransaction]
+    setTransactions(updatedTransactions)
+    setLedger(buildLedger(allCustomers, updatedTransactions, initialLedger))
     const undoExpiresAt = createUndoDeadline()
     setMessages((current) => current.map((message) =>
       message.id === id
@@ -1093,8 +1287,8 @@ function App() {
     addAssistantMessage({
       text: updatedBalance === undefined
         ? 'Entry save ho gayi, lekin balance refresh nahi ho saka.'
-        : ignoredAmount > 0
-          ? `${transaction.contact} ka baaki ${formatRupees(currentBalance)} tha. ${formatRupees(appliedAmount)} jama apply kiya; extra ${formatRupees(ignoredAmount)} ignore kiya. Balance ab ${formatRupees(updatedBalance)} hai.`
+        : updatedBalance < 0
+          ? `${transaction.contact} ka advance ${formatRupees(Math.abs(updatedBalance))} hai.`
           : `Ho gaya! ${transaction.contact} ka khata update kar diya.`,
       kind: 'reply',
     }, transaction.customerId)
@@ -1113,16 +1307,18 @@ function App() {
     }
 
     try {
-      await deleteTransaction(transactionMessage.transactionId, authenticatedUserId)
+      await undoTransaction(transactionMessage.transactionId, authenticatedUserId)
     } catch (error) {
       console.error('Failed to undo transaction:', error)
       setNotice('Could not undo this transaction. Please try again.')
       return
     }
 
-    setTransactions((current) =>
-      current.filter((transaction) => transaction.id !== transactionMessage.transactionId),
+    const updatedTransactions = transactions.filter(
+      (transaction) => transaction.id !== transactionMessage.transactionId,
     )
+    setTransactions(updatedTransactions)
+    setLedger(buildLedger(allCustomers, updatedTransactions, initialLedger))
     const undoneMessage = {
       ...transactionMessage,
       status: 'undone',
@@ -1151,6 +1347,26 @@ function App() {
       text: `${transactionMessage.contact} ka entry undo kar diya.`,
       kind: 'reply',
     }, transactionMessage.customerId)
+  }
+
+  async function handleTransactionAction(action, transaction, changes) {
+    let savedTransaction
+    if (action === 'edit') {
+      savedTransaction = await editTransaction(transaction.id, changes, authenticatedUserId)
+    } else if (action === 'reverse') {
+      savedTransaction = await reverseTransaction(transaction.id, authenticatedUserId)
+    } else if (action === 'delete') {
+      savedTransaction = await deleteTransaction(transaction.id, authenticatedUserId)
+    } else {
+      throw new Error(`Unsupported transaction action: ${action}`)
+    }
+
+    const updatedTransactions = transactions.map((entry) =>
+      entry.id === transaction.id ? savedTransaction : entry,
+    )
+    setTransactions(updatedTransactions)
+    setLedger(buildLedger(allCustomers, updatedTransactions, initialLedger))
+    setNotice(`Transaction ${action === 'edit' ? 'edited' : action === 'reverse' ? 'reversed' : 'deleted'} successfully.`)
   }
 
   function cancelEntry(id) {
@@ -1382,24 +1598,27 @@ function App() {
         <header className="brand-header">
           <div className="brand-mark"><Icon name="book" size={21} /></div>
           <span>bol<span>khata</span></span>
-          <UnavailableButton
-            label="Search chats"
-            className="icon-button sidebar-search"
-            wrapperClassName="sidebar-search-control"
-            tooltipBelow
-          >
-            <Icon name="search" size={19} />
-          </UnavailableButton>
         </header>
 
         <section className="ledger-overview">
           <div className="overview-copy">
             <span className="eyebrow">TOTAL TO COLLECT</span>
-            <strong>{formatRupees(customers.reduce((sum, customer) => sum + (ledger[customer.name] ?? 0), 0))}</strong>
-            <span className="overview-caption"><span className="status-dot" /> Across {customers.length} people</span>
+            <strong>{formatRupees(getOutstandingTotal(allCustomers, ledger))}</strong>
+            <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
           </div>
           <div className="overview-icon"><Icon name="book" size={21} /></div>
         </section>
+
+        <label className="customer-search">
+          <Icon name="search" size={16} />
+          <input
+            type="search"
+            value={customerSearch}
+            onChange={(event) => setCustomerSearch(event.target.value)}
+            placeholder="Search name, alias, or phone"
+            aria-label="Search customers"
+          />
+        </label>
 
         <div className="contact-heading">
           <span>YOUR CHATS</span>
@@ -1418,7 +1637,7 @@ function App() {
           </button>
         </div>
         <nav className="contact-list" aria-label="Chats">
-          {customers.map((customer) => {
+          {visibleCustomers.map((customer) => {
             const presentation = getCustomerPresentation(customer.name)
             return (
               <div className="customer-entry" key={customer.id}>
@@ -1465,7 +1684,11 @@ function App() {
                       role="menuitem"
                       onClick={() => {
                         setCustomerMenuId(null)
-                        setCustomerDialog({ mode: 'archive', customer })
+                        setCustomerDialog({
+                          mode: 'archive',
+                          customer,
+                          balance: ledger[customer.name] ?? 0,
+                        })
                       }}
                     >
                       Archive customer
@@ -1475,7 +1698,30 @@ function App() {
               </div>
             )
           })}
+          {visibleCustomers.length === 0 && (
+            <p className="customer-list-empty">No matching customers.</p>
+          )}
         </nav>
+        {visibleArchivedCustomers.length > 0 && (
+          <section className="archived-customers">
+            <strong>Archived Customers</strong>
+            {visibleArchivedCustomers.map((customer) => (
+              <div key={customer.id}>
+                <span>
+                  {customer.name}
+                  {(ledger[customer.name] ?? 0) > 0 &&
+                    ` · owes ${formatRupees(ledger[customer.name])}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void restoreSelectedCustomer(customer)}
+                >
+                  Restore / Unarchive
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
 
         <footer className="sidebar-footer">
           <Avatar initials={shopProfile.owner_name.trim().charAt(0).toUpperCase() || 'A'} color="brand" />
@@ -1512,6 +1758,16 @@ function App() {
             >
               <Icon name="download" size={16} />
               <span>{pdfExporting ? 'Preparing PDF…' : 'Download PDF'}</span>
+            </button>
+          )}
+          {activeCustomer && (
+            <button
+              className="reset-button"
+              type="button"
+              onClick={() => setTransactionHistoryCustomerId(activeCustomer.id)}
+            >
+              <Icon name="book" size={16} />
+              <span>History</span>
             </button>
           )}
           {reminderUrl && (
@@ -1587,10 +1843,25 @@ function App() {
                   disabled={!activeCustomer}
                   onClick={() => {
                     setMobileCustomerMenuOpen(false)
-                    setCustomerDialog({ mode: 'archive', customer: activeCustomer })
+                    setCustomerDialog({
+                      mode: 'archive',
+                      customer: activeCustomer,
+                      balance: ledger[activeCustomer.name] ?? 0,
+                    })
                   }}
                 >
                   Archive customer
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!activeCustomer}
+                  onClick={() => {
+                    setMobileCustomerMenuOpen(false)
+                    setTransactionHistoryCustomerId(activeCustomer.id)
+                  }}
+                >
+                  Transaction history
                 </button>
                 {activeCustomer && (
                   <button
@@ -1680,6 +1951,16 @@ function App() {
           onClose={() => setCustomerDialog(null)}
           onSave={saveCustomer}
           onArchive={archiveSelectedCustomer}
+        />
+      )}
+      {transactionHistoryCustomer && (
+        <TransactionHistoryDialog
+          customer={transactionHistoryCustomer}
+          transactions={transactions.filter(
+            (transaction) => transaction.customerId === transactionHistoryCustomer.id,
+          )}
+          onClose={() => setTransactionHistoryCustomerId(null)}
+          onAction={handleTransactionAction}
         />
       )}
     </main>

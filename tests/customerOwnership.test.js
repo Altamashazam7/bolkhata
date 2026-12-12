@@ -97,7 +97,7 @@ test('identity migration and RLS enforce per-user aliases and audit ownership', 
   assert.match(migration, /alter table public\.customer_match_audit enable row level security/)
 })
 
-test('identity repository explicitly scopes alias and audit writes to the authenticated user', async () => {
+test('identity repository scopes alias writes and uses a server-controlled audit function', async () => {
   const repositorySource = await readFile(
     new URL('../src/repositories/customerIdentityRepository.js', import.meta.url),
     'utf8',
@@ -105,5 +105,49 @@ test('identity repository explicitly scopes alias and audit writes to the authen
 
   assert.match(repositorySource, /\.from\('customer_aliases'\)[\s\S]*\.eq\('user_id', userId\)/)
   assert.match(repositorySource, /\.update\(values\)[\s\S]*\.eq\('user_id', userId\)/)
-  assert.match(repositorySource, /\.from\('customer_match_audit'\)[\s\S]*user_id: userId/)
+  assert.match(repositorySource, /\.rpc\('record_customer_match'/)
+  assert.doesNotMatch(repositorySource, /\.from\('customer_match_audit'\)[\s\S]*\.insert/)
+})
+
+test('restores archived customers only within the authenticated owner', async () => {
+  const rows = [
+    { id: 'customer-a', user_id: 'user-a', name: 'Ramesh', archived: true },
+    { id: 'customer-b', user_id: 'user-b', name: 'Ramesh', archived: true },
+  ]
+  const updates = []
+  const client = {
+    from(table) {
+      assert.equal(table, 'customers')
+      const query = {
+        update(values) {
+          updates.push(values)
+          return query
+        },
+        eq(column, value) {
+          query[column] = value
+          return query
+        },
+        select() {
+          return query
+        },
+        async single() {
+          const row = rows.find((candidate) =>
+            candidate.id === query.id && candidate.user_id === query.user_id,
+          )
+          if (!row) throw new Error('Customer not found.')
+          return { data: { ...row, ...updates.at(-1) }, error: null }
+        },
+      }
+      return query
+    },
+  }
+  const repository = createCustomerRepository({
+    client,
+    authenticateUser: async (expectedUserId) => expectedUserId,
+  })
+
+  const restored = await repository.restore('customer-a', 'user-a')
+
+  assert.equal(restored.archived, false)
+  assert.deepEqual(updates, [{ archived: false }])
 })

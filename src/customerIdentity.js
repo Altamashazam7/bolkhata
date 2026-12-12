@@ -27,3 +27,9 @@ export function buildConfirmedAlias({
 export function getAuditCustomerId(matchAudit) {
   return matchAudit?.matchedCustomerId ?? null
 }
+
+export function assertAliasCanBeConfirmed(existing, customerId) {
+  if (existing && existing.customer_id !== customerId) {
+    throw new Error('This alias is already linked to another customer.')
+  }
+}

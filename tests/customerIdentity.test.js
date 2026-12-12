@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  assertAliasCanBeConfirmed,
   buildConfirmedAlias,
   getAuditCustomerId,
 } from '../src/customerIdentity.js'
@@ -38,4 +39,20 @@ test('records the confirmed match candidate for identity audit', () => {
   assert.equal(getAuditCustomerId({
     matchedCustomerId: 'customer-1',
   }), 'customer-1')
+})
+
+test('rejects an alias that belongs to a different customer', () => {
+  assert.throws(
+    () => assertAliasCanBeConfirmed(
+      { customer_id: 'customer-2' },
+      'customer-1',
+    ),
+    /already linked to another customer/,
+  )
+  assert.doesNotThrow(
+    () => assertAliasCanBeConfirmed(
+      { customer_id: 'customer-1' },
+      'customer-1',
+    ),
+  )
 })

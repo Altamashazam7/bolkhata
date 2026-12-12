@@ -8,6 +8,8 @@
     "build": "vite build",
     "lint": "oxlint",
     "test": "node --test",
+    "bench:hardening": "node scripts/benchmark-hardening.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

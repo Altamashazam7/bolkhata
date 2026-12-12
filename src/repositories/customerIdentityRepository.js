@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase'
 import { getAuthenticatedUserId } from '../lib/currentUser.js'
 import { normalizeName } from '../contactMatching.js'
-import { buildConfirmedAlias } from '../customerIdentity.js'
+import { assertAliasCanBeConfirmed, buildConfirmedAlias } from '../customerIdentity.js'
 
 export const customerIdentityRepository = {
   async confirmAlias({ customerId, alias, sourceLanguage }, expectedUserId) {
@@ -17,9 +17,7 @@ export const customerIdentityRepository = {
       .maybeSingle()
 
     if (lookupError) throw lookupError
-    if (existing && existing.customer_id !== customerId) {
-      throw new Error('This alias is already linked to another customer.')
-    }
+    assertAliasCanBeConfirmed(existing, customerId)
 
     const values = buildConfirmedAlias({
       userId,
@@ -45,16 +43,13 @@ export const customerIdentityRepository = {
   },
 
   async recordMatch({ originalInput, matchedCustomerId, confidence, matchMethod }, expectedUserId) {
-    const userId = await getAuthenticatedUserId(expectedUserId)
-    const { error } = await supabase
-      .from('customer_match_audit')
-      .insert({
-        user_id: userId,
-        original_input: originalInput,
-        matched_customer_id: matchedCustomerId ?? null,
-        confidence,
-        match_method: matchMethod,
-      })
+    await getAuthenticatedUserId(expectedUserId)
+    const { error } = await supabase.rpc('record_customer_match', {
+      p_original_input: originalInput,
+      p_matched_customer_id: matchedCustomerId ?? null,
+      p_confidence: confidence,
+      p_match_method: matchMethod,
+    })
 
     if (error) throw error
   },

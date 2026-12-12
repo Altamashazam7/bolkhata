@@ -15,3 +15,7 @@ export function updateCustomer(id, customer, expectedUserId) {
 export function archiveCustomer(id, expectedUserId) {
   return customerRepository.archive(id, expectedUserId)
 }
+
+export function restoreCustomer(id, expectedUserId) {
+  return customerRepository.restore(id, expectedUserId)
+}
