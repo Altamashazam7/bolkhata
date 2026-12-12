@@ -51,7 +51,11 @@ import {
 } from './validation.js'
 import { resolveCustomerSelection } from './customerSelection.js'
 import { filterCustomers } from './customerSearch.js'
-import { getOutstandingTotal, isTransactionActive } from './transactionManagement.js'
+import {
+  applyTransactionMutation,
+  getOutstandingTotal,
+  isTransactionActive,
+} from './transactionManagement.js'
 import { isPositiveAmount } from './amounts.js'
 import { createAccountSyncChannel } from './accountSync.js'
 import './App.css'
@@ -531,12 +535,48 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive, ledgerSyncing }) {
   )
 }
 
-function TransactionHistoryDialog({ customer, transactions, onClose, onAction }) {
+function TransactionActionConfirmDialog({
+  customer,
+  transaction,
+  action,
+  ledgerBalance,
+  onCancel,
+  onConfirm,
+}) {
+  const resultingBalance = transaction.transactionType === 'loan'
+    ? ledgerBalance - transaction.amount
+    : ledgerBalance + transaction.amount
+  const resultingPresentation = getBalancePresentation(resultingBalance)
+  const actionLabel = action === 'reverse' ? 'Reverse' : 'Delete'
+
+  return (
+    <div className="customer-dialog-backdrop transaction-confirm-backdrop">
+      <section className="customer-dialog transaction-action-confirm" role="alertdialog" aria-modal="true">
+        <div className="customer-dialog-heading">
+          <h2>{actionLabel} transaction?</h2>
+        </div>
+        <div className="transaction-confirm-details">
+          <div><span>Customer</span><strong>{customer.name}</strong></div>
+          <div><span>Amount</span><strong>{formatRupees(transaction.amount)}</strong></div>
+          <div><span>Type</span><strong>{transaction.transactionType === 'loan' ? 'Udhaar' : 'Jama'}</strong></div>
+          <div><span>Resulting balance</span><strong className={`balance-badge balance-${resultingPresentation.tone}`}>{resultingPresentation.label}</strong></div>
+        </div>
+        <div className="customer-dialog-actions">
+          <button type="button" className="customer-secondary" onClick={onCancel}>Cancel</button>
+          <button type="button" className="customer-primary" onClick={onConfirm}>{actionLabel}</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClose, onAction }) {
   const [editingId, setEditingId] = useState(null)
   const [amount, setAmount] = useState('')
   const [transactionType, setTransactionType] = useState('loan')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [pendingAction, setPendingAction] = useState(null)
 
   function beginEdit(transaction) {
     setEditingId(transaction.id)
@@ -568,12 +608,17 @@ function TransactionHistoryDialog({ customer, transactions, onClose, onAction })
   }
 
   async function performAction(action, transaction) {
-    if (action === 'delete' && !window.confirm('Delete this transaction permanently from the active ledger?')) return
-    if (action === 'reverse' && !window.confirm('Reverse this transaction?')) return
+    setPendingAction({ action, transaction })
+  }
+
+  async function confirmPendingAction() {
+    if (!pendingAction) return
+    const { action, transaction } = pendingAction
     setSaving(true)
     setError('')
     try {
       await onAction(action, transaction)
+      setPendingAction(null)
     } catch (actionError) {
       setError(actionError.message || 'Could not update this transaction.')
     } finally {
@@ -632,6 +677,16 @@ function TransactionHistoryDialog({ customer, transactions, onClose, onAction })
         </div>
         {error && <p className="customer-dialog-error" role="alert">{error}</p>}
       </section>
+      {pendingAction && (
+        <TransactionActionConfirmDialog
+          customer={customer}
+          transaction={pendingAction.transaction}
+          action={pendingAction.action}
+          ledgerBalance={ledgerBalance}
+          onCancel={() => setPendingAction(null)}
+          onConfirm={() => void confirmPendingAction()}
+        />
+      )}
     </div>
   )
 }
@@ -674,6 +729,7 @@ function App() {
   const parserContactsRef = useRef([])
   const noticeTimeoutRef = useRef(null)
   const messageWrites = useRef(Promise.resolve())
+  const messagesRef = useRef(initialMessages)
   const authUserIdRef = useRef(null)
   const requestAccountRefresh = useCallback(() => {
     setLedgerSyncing(true)
@@ -704,11 +760,19 @@ function App() {
   }, [])
 
   useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
+  useEffect(() => {
+    setLedger(buildLedger(allCustomers, transactions, initialLedger))
+  }, [allCustomers, transactions])
+
+  useEffect(() => {
     const now = Date.now()
     const nextExpiration = messages
       .filter((message) => message.status === 'confirmed')
       .map((message) => message.undoExpiresAt)
-      .filter((deadline) => Number.isFinite(deadline) && deadline > undoNow)
+      .filter((deadline) => Number.isFinite(deadline) && deadline > now)
       .sort((first, second) => first - second)[0]
 
     if (nextExpiration === undefined) return undefined
@@ -954,20 +1018,21 @@ function App() {
     return queuedWrite
   }
 
-  async function updateTransactionMessages(transactionId, action, changes) {
+  async function updateTransactionMessages(transactionId, action, changes, context) {
     const updatedMessages = applyConversationTransactionAction(
-      messages,
+      messagesRef.current,
       transactionId,
       action,
       changes,
+      context,
     )
     const changedMessages = updatedMessages.filter(
-      (message, index) => message !== messages[index],
+      (message, index) => message !== messagesRef.current[index],
     )
     if (!changedMessages.length) return true
 
-    const messagesById = new Map(changedMessages.map((message) => [message.id, message]))
-    setMessages((current) => current.map((message) => messagesById.get(message.id) ?? message))
+    messagesRef.current = updatedMessages
+    setMessages(updatedMessages)
     const writeResults = await Promise.all(changedMessages.map((message) =>
       queueMessageWrite(
         () => updateMessage(message, authenticatedUserId),
@@ -1270,7 +1335,10 @@ function App() {
       ? resolveCustomerSelection(identityMessage, selectedCustomer, allCustomers)
       : allCustomers.find((entry) => entry.id === identityMessage.customerId) ??
         allCustomers.find((entry) => entry.name === identityMessage.contact)
-    const alias = identityMessage.matchedText?.trim()
+    const alias = identityMessage.matchedText?.trim() ||
+      (typeof selectedCustomer === 'object' ? selectedCustomer.name?.trim() : '') ||
+      identityMessage.contact?.trim() ||
+      identityMessage.originalInput?.trim()
     if (!customer || !alias) {
       showNotice('Could not confirm this customer. Please try again.', 'error')
       return
@@ -1443,9 +1511,21 @@ function App() {
       showNotice('Could not undo this transaction. Please try again.', 'error')
       return
     }
+    setTransactions((current) => applyTransactionMutation(current, {
+      id: transactionMessage.transactionId,
+      action: 'delete',
+    }))
+    setUndoNow(Date.now())
+    const nextTransactions = applyTransactionMutation(transactions, {
+      id: transactionMessage.transactionId,
+      action: 'delete',
+    })
+    const nextLedger = buildLedger(allCustomers, nextTransactions, initialLedger)
     const conversationUpdated = await updateTransactionMessages(
       transactionMessage.transactionId,
       'undo',
+      undefined,
+      { ledger: nextLedger, customers: allCustomers },
     )
     announceAccountDataChange()
     if (conversationUpdated) {
@@ -1461,19 +1541,37 @@ function App() {
   }
 
   async function handleTransactionAction(action, transaction, changes) {
-    if (action === 'edit') {
-      await editTransaction(transaction.id, changes, authenticatedUserId)
-    } else if (action === 'reverse') {
-      await reverseTransaction(transaction.id, authenticatedUserId)
-    } else if (action === 'delete') {
-      await deleteTransaction(transaction.id, authenticatedUserId)
-    } else {
-      throw new Error(`Unsupported transaction action: ${action}`)
+    try {
+      if (action === 'edit') {
+        await editTransaction(transaction.id, changes, authenticatedUserId)
+      } else if (action === 'reverse') {
+        await reverseTransaction(transaction.id, authenticatedUserId)
+      } else if (action === 'delete') {
+        await deleteTransaction(transaction.id, authenticatedUserId)
+      } else {
+        throw new Error(`Unsupported transaction action: ${action}`)
+      }
+    } catch (error) {
+      console.error(`Failed to ${action} transaction:`, error)
+      showNotice(`Could not ${action} this transaction. Please try again.`, 'error')
+      throw error
     }
+    setTransactions((current) => applyTransactionMutation(current, {
+      id: transaction.id,
+      action,
+      changes,
+    }))
+    const nextTransactions = applyTransactionMutation(transactions, {
+      id: transaction.id,
+      action,
+      changes,
+    })
+    const nextLedger = buildLedger(allCustomers, nextTransactions, initialLedger)
     const conversationUpdated = await updateTransactionMessages(
       transaction.id,
       action,
       changes,
+      { ledger: nextLedger, customers: allCustomers },
     )
     announceAccountDataChange()
     if (conversationUpdated) {
@@ -1625,6 +1723,7 @@ function App() {
   }
 
   const activePresentation = getCustomerPresentation(activeContact)
+  const activeBalancePresentation = getBalancePresentation(ledger[activeContact] ?? 0)
   const reminderUrl = activeCustomer?.phone?.trim() && !ledgerSyncing
     ? createWhatsAppReminderUrl(
       activeCustomer.phone,
@@ -1869,7 +1968,9 @@ function App() {
           <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
             <strong>{activeContact || 'No customers yet'}</strong>
-            <span><span className="status-dot" /> Your khata conversation</span>
+            <span className={`chat-header-balance balance-${activeBalancePresentation.tone}`}>
+              {ledgerSyncing ? 'Updating…' : activeBalancePresentation.label}
+            </span>
           </div>
           <button className="reset-button" type="button" aria-label="Clear chat history" onClick={clearConversationHistory}>
             <Icon name="reset" size={16} />
@@ -2149,6 +2250,7 @@ function App() {
           transactions={transactions.filter(
             (transaction) => transaction.customerId === transactionHistoryCustomer.id,
           )}
+          ledgerBalance={ledger[transactionHistoryCustomer.name] ?? 0}
           onClose={() => setTransactionHistoryCustomerId(null)}
           onAction={handleTransactionAction}
         />

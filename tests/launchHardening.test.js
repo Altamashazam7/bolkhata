@@ -66,6 +66,17 @@ test('resolves picker selections by customer id after reload', () => {
     resolveCustomerSelection(message, 'ramesh-gupta', customers)?.name,
     'Ramesh Gupta',
   )
+  assert.equal(
+    resolveCustomerSelection(
+      { customerMatches: [{ contact: { id: 'kiran', name: 'Kiran' } }] },
+      { id: 'kiran-store', name: 'Kiran Store' },
+      [
+        { id: 'kiran', name: 'Kiran' },
+        { id: 'kiran-store', name: 'Kiran Store' },
+      ],
+    )?.id,
+    'kiran-store',
+  )
 })
 
 test('recalculates balances after edit, reverse, and delete', () => {

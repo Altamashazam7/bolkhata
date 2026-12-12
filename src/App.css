@@ -593,11 +593,14 @@
 .balance-owed {
   color: #1d7148;
   background: #e7f4eb;
+  border: 1px solid #bddbc7;
 }
 
 .balance-advance {
   color: #80530d;
   background: #fff1d2;
+  border: 1px solid #d8b967;
+  box-shadow: inset 3px 0 0 #c99835;
 }
 
 .balance-settled {
@@ -723,6 +726,29 @@
   width: 6px;
   height: 6px;
   background: #52b980;
+}
+
+.chat-header-balance {
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.chat-header-balance.balance-owed {
+  color: #17613c;
+  background: #edf7f0;
+}
+
+.chat-header-balance.balance-advance {
+  color: #80530d;
+  background: #fff1d2;
+}
+
+.chat-header-balance.balance-settled {
+  color: #65736a;
+  background: #eef1ee;
 }
 
 .reset-button {
@@ -1413,6 +1439,40 @@
 
 .transaction-history-dialog {
   width: min(620px, 100%);
+}
+
+.transaction-confirm-backdrop {
+  z-index: 4;
+  background: rgb(20 35 26 / 38%);
+}
+
+.transaction-action-confirm {
+  width: min(420px, calc(100vw - 32px));
+}
+
+.transaction-confirm-details {
+  display: grid;
+  gap: 10px;
+}
+
+.transaction-confirm-details > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid #edf0ed;
+}
+
+.transaction-confirm-details span {
+  color: #718075;
+  font-size: 12px;
+}
+
+.transaction-confirm-details strong {
+  color: #293a30;
+  font-size: 13px;
+  text-align: right;
 }
 
 .transaction-history-list {

@@ -144,6 +144,59 @@ test('parses natural shopkeeper loan phrases and Indian comma grouping', () => {
   }
 })
 
+test('uses the active customer for shorthand entries without a name', () => {
+  assert.deepEqual(
+    parseMessage('200 udhaar', ledger, [], [{ name: 'Ramesh' }, { name: 'Kiran Store' }], 'Kiran Store'),
+    {
+      kind: 'confirmation',
+      contact: 'Kiran Store',
+      amount: 200,
+      transactionType: 'loan',
+    },
+  )
+  assert.deepEqual(
+    parseMessage('150 jama', ledger, [], [{ name: 'Ramesh' }, { name: 'Kiran Store' }], 'Kiran Store'),
+    {
+      kind: 'confirmation',
+      contact: 'Kiran Store',
+      amount: 150,
+      transactionType: 'repayment',
+    },
+  )
+})
+
+test('parses real shopkeeper shorthand without ne-liye grammar', () => {
+  const customers = [
+    { name: 'Kiran' },
+    { name: 'Kiran Store' },
+    { name: 'Sita' },
+    { name: 'Ramesh' },
+  ]
+  const shorthandLedger = {
+    Kiran: 0,
+    'Kiran Store': 0,
+    Sita: 0,
+    Ramesh: 0,
+  }
+
+  assert.deepEqual(
+    parseMessage('Kiran 200 udhaar', shorthandLedger, [], customers),
+    { kind: 'confirmation', contact: 'Kiran', amount: 200, transactionType: 'loan' },
+  )
+  assert.deepEqual(
+    parseMessage('Sita 150 jama', shorthandLedger, [], customers),
+    { kind: 'confirmation', contact: 'Sita', amount: 150, transactionType: 'repayment' },
+  )
+  assert.deepEqual(
+    parseMessage('Kiran Store 100 udhaar', shorthandLedger, [], customers),
+    { kind: 'confirmation', contact: 'Kiran Store', amount: 100, transactionType: 'loan' },
+  )
+  assert.deepEqual(
+    parseMessage('Ramesh 50 jama', shorthandLedger, [], customers),
+    { kind: 'confirmation', contact: 'Ramesh', amount: 50, transactionType: 'repayment' },
+  )
+})
+
 test('reports the total outstanding for all customers', () => {
   const allCustomersLedger = { Ramesh: 2500, Rahul: 125, Geeta: -50 }
   const result = parseMessage('Sabka hisaab batao', allCustomersLedger, [])

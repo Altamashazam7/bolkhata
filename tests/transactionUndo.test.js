@@ -27,3 +27,9 @@ test('expired undo entries offer History instead of an active Undo action', asyn
   assert.match(appSource, /\{undoExpired && \([\s\S]*?Edit in History/)
   assert.match(appSource, /\{canUndo && \([\s\S]*?onClick=\{onUndo\}/)
 })
+
+test('undo timer compares expiries against the current wall clock', async () => {
+  const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  assert.match(appSource, /deadline > now/)
+  assert.match(appSource, /setUndoNow\(Date\.now\(\)\)/)
+})

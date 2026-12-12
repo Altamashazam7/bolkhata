@@ -79,6 +79,69 @@ test('keeps transaction confirmation cards aligned with edit, reverse, delete, a
   assert.equal(original[0].status, 'confirmed')
 })
 
+test('updates daily summary cards when their transaction is edited or removed', () => {
+  const original = [{
+    id: 'summary-message',
+    kind: 'reply',
+    todaySummary: {
+      entries: [{
+        id: 'transaction-one',
+        amount: 100,
+        transactionType: 'loan',
+        contact: 'Ramesh',
+      }],
+      loanTotal: 100,
+      repaymentTotal: 0,
+    },
+  }]
+
+  const edited = applyConversationTransactionAction(
+    original,
+    'transaction-one',
+    'edit',
+    { amount: 175, transactionType: 'repayment' },
+  )
+  assert.equal(edited[0].todaySummary.entries[0].amount, 175)
+  assert.equal(edited[0].todaySummary.entries[0].transactionType, 'repayment')
+  assert.equal(edited[0].todaySummary.loanTotal, 0)
+  assert.equal(edited[0].todaySummary.repaymentTotal, 175)
+
+  for (const action of ['reverse', 'delete', 'undo']) {
+    const updated = applyConversationTransactionAction(original, 'transaction-one', action)
+    assert.equal(updated[0].todaySummary.entries.length, 0)
+    assert.equal(updated[0].todaySummary.loanTotal, 0)
+    assert.equal(updated[0].todaySummary.repaymentTotal, 0)
+  }
+})
+
+test('recalculates balance and all-outstanding chat cards after mutations', () => {
+  const original = [
+    {
+      id: 'balance-message',
+      kind: 'reply',
+      balance: { contact: 'Ramesh', amount: 100 },
+    },
+    {
+      id: 'outstanding-message',
+      kind: 'reply',
+      allSummary: { outstanding: 225 },
+    },
+  ]
+  const updated = applyConversationTransactionAction(
+    original,
+    'transaction-one',
+    'edit',
+    { amount: 175, transactionType: 'repayment' },
+    {
+      ledger: { Ramesh: -75, Rahul: 100 },
+      customers: [{ name: 'Ramesh' }, { name: 'Rahul' }],
+    },
+  )
+
+  assert.equal(updated[0].balance.amount, -75)
+  assert.equal(updated[1].allSummary.outstanding, 100)
+})
+
 test('assigns a parsed customer or balance-query contact to its conversation', () => {
   const customers = [
     { id: 'customer-one', name: 'Ramesh' },

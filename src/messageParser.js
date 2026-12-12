@@ -67,7 +67,7 @@ function containsPhrase(text, phrase) {
 
 const intentPhrases = {
   loan: [
-    'liya', 'liye', 'lia', 'borrowed', 'udhaar li', 'karz li', 'took',
+    'liya', 'liye', 'lia', 'borrowed', 'udhaar', 'udhaar li', 'karz li', 'took',
     'udhar', 'saman diya',
     'udhaar karaya', 'udhaar karwaya', 'उधार लिए', 'उधार लिया', 'उधार ली',
     'उधार कराया', 'उधार करवाया', 'लिहलस', 'लिहले', 'लिहलें',
@@ -190,6 +190,11 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   const isLending = matchesIntent(normalizedCommand, 'loan')
   const isRepayment = matchesIntent(normalizedCommand, 'repayment')
   const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
+  const hasActiveTransactionShorthand =
+    Boolean(activeContact) &&
+    amount !== null &&
+    transactionType !== 'unknown' &&
+    (customerMatch.status === 'not-found' || customerMatch.status === 'create-suggested')
 
   if (customerMatch.status === 'identity-confirmation') {
     return addMatchAudit({
@@ -208,9 +213,11 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
 
   const contact = customerMatch.status === 'matched'
     ? customerMatch.contact.name
-    : (isBalanceQuestion ? activeContact : undefined)
+    : (isBalanceQuestion || hasActiveTransactionShorthand
+      ? activeContact
+      : undefined)
 
-  if (customerMatch.status === 'create-suggested' && !isBalanceQuestion) {
+  if (customerMatch.status === 'create-suggested' && !isBalanceQuestion && !hasActiveTransactionShorthand) {
     return addMatchAudit({
       kind: 'reply',
       text: `I couldn't identify that customer with enough confidence. Create a new customer?`,

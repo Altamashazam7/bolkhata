@@ -7,7 +7,7 @@ export function getCustomerConversationMessages(messages, customerId, legacyCust
   )
 }
 
-export function applyConversationTransactionAction(messages, transactionId, action, changes) {
+export function applyConversationTransactionAction(messages, transactionId, action, changes, context) {
   const statusByAction = {
     reverse: 'reversed',
     delete: 'deleted',
@@ -18,23 +18,80 @@ export function applyConversationTransactionAction(messages, transactionId, acti
   }
 
   return messages.map((message) => {
-    if (message.kind !== 'confirmation' || message.transactionId !== transactionId) {
-      return message
-    }
+    let updatedMessage = message
 
-    if (action === 'edit') {
-      return {
-        ...message,
-        amount: changes.amount,
-        transactionType: changes.transactionType ?? message.transactionType,
+    if (context?.ledger && message.balance?.contact) {
+      const balance = context.ledger[message.balance.contact]
+      if (typeof balance === 'number' && Number.isFinite(balance)) {
+        updatedMessage = {
+          ...updatedMessage,
+          balance: {
+            ...message.balance,
+            amount: balance,
+          },
+        }
       }
     }
 
-    return {
-      ...message,
-      status: statusByAction[action],
-      undoExpiresAt: null,
+    if (context?.ledger && context?.customers && message.allSummary) {
+      const outstanding = context.customers.reduce((total, customer) => {
+        const balance = Number(context.ledger[customer.name] ?? 0)
+        return total + (balance > 0 ? balance : 0)
+      }, 0)
+      updatedMessage = {
+        ...updatedMessage,
+        allSummary: {
+          ...message.allSummary,
+          outstanding,
+        },
+      }
     }
+
+    if (message.kind === 'confirmation' && message.transactionId === transactionId) {
+      updatedMessage = action === 'edit'
+        ? {
+          ...message,
+          amount: changes.amount,
+          transactionType: changes.transactionType ?? message.transactionType,
+        }
+        : {
+          ...message,
+          status: statusByAction[action],
+          undoExpiresAt: null,
+        }
+    }
+
+    if (message.todaySummary?.entries) {
+      const entries = message.todaySummary.entries
+        .map((transaction) => {
+          if (transaction.id !== transactionId) return transaction
+          if (action === 'edit') {
+            return {
+              ...transaction,
+              amount: changes.amount,
+              transactionType: changes.transactionType ?? transaction.transactionType,
+            }
+          }
+          return null
+        })
+        .filter(Boolean)
+      const todaySummary = {
+        entries,
+        loanTotal: entries.reduce(
+          (total, transaction) =>
+            total + (transaction.transactionType === 'loan' ? transaction.amount : 0),
+          0,
+        ),
+        repaymentTotal: entries.reduce(
+          (total, transaction) =>
+            total + (transaction.transactionType === 'repayment' ? transaction.amount : 0),
+          0,
+        ),
+      }
+      updatedMessage = { ...updatedMessage, todaySummary }
+    }
+
+    return updatedMessage
   })
 }
 

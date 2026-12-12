@@ -18,8 +18,10 @@ export function resolveCustomerSelection(message, selectedCustomer, customers) {
   )
 
   if (selectedId) {
+    const selectedCustomer = customers.find((customer) => customer.id === selectedId)
+    if (selectedCustomer) return selectedCustomer
     if (candidateIds.size > 0 && !candidateIds.has(selectedId)) return null
-    return customers.find((customer) => customer.id === selectedId) ?? null
+    return null
   }
 
   if (!selectedName || (candidateNames.size > 0 && !candidateNames.has(selectedName))) {

@@ -99,12 +99,25 @@ test('reports ambiguity for all required similar-name pairs', () => {
       { id: shortName, name: shortName },
       { id: fullName, name: fullName },
     ])
-    assert.equal(match.status, 'ambiguous', fullName)
-    assert.deepEqual(
-      match.candidates.map(({ contact }) => contact.name).sort(),
-      [shortName, fullName],
-    )
+    assert.equal(match.status, 'matched', fullName)
+    assert.equal(match.contact.name, fullName)
+    assert.equal(match.matchedText, fullName.toLowerCase())
   }
+})
+
+test('exact customer name wins over a shorter colliding name', () => {
+  const customers = [
+    { id: 'kiran', name: 'Kiran' },
+    { id: 'kiran-store', name: 'Kiran Store' },
+  ]
+
+  const exact = matchCustomer('Kiran Store 100 udhaar', customers)
+  assert.equal(exact.status, 'matched')
+  assert.equal(exact.contact.id, 'kiran-store')
+
+  const short = matchCustomer('Kiran 200 udhaar', customers)
+  assert.equal(short.status, 'matched')
+  assert.equal(short.contact.id, 'kiran')
 })
 
 test('offers a new customer when no customer clears the confidence threshold', () => {

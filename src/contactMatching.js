@@ -351,6 +351,26 @@ export function matchCustomer(text, contacts = contactDetails) {
   const rankedCandidates = candidates
   const topConfidence = rankedCandidates[0].confidence
   const topMethod = rankedCandidates[0].matchMethod
+
+  const exactMatches = rankedCandidates.filter(
+    ({ matchMethod, confidence }) =>
+      (matchMethod === 'exact_normalized' || matchMethod === 'learned_alias') &&
+      confidence === 100,
+  )
+  if (exactMatches.length > 0) {
+    const longestExact = [...exactMatches].sort((left, right) =>
+      (right.matchedText?.length ?? 0) - (left.matchedText?.length ?? 0),
+    )[0]
+    return {
+      status: 'matched',
+      contact: longestExact.contact,
+      confidence: 100,
+      matchMethod: longestExact.matchMethod,
+      matchedText: longestExact.matchedText,
+      candidates: [longestExact],
+    }
+  }
+
   const closeCandidates = rankedCandidates.filter(
     ({ matchMethod }) => matchMethod === topMethod,
   ).filter(
