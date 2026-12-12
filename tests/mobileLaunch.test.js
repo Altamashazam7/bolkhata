@@ -34,3 +34,10 @@ test('customer menu stays within the viewport at supported mobile widths', () =>
     assert.ok(left + menuWidth <= viewportWidth - 10, `menu clips at ${viewportWidth}px`)
   }
 })
+
+test('unavailable search and attachment controls say Coming soon', () => {
+  assert.match(appSource, /data-tooltip="Coming soon"/)
+  assert.ok(appSource.includes('aria-label={`${label}. Coming soon`}'))
+  assert.match(appSource, /title="Coming soon"/)
+  assert.equal(appSource.includes('Demo feature not available'), false)
+})

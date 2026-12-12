@@ -7,9 +7,12 @@ import {
 } from '../services/authService.js'
 import { saveShopProfile } from '../services/shopProfileService.js'
 import {
+  INVALID_INDIAN_MOBILE_MESSAGE,
+  isValidIndianMobile,
   isValidPasswordLength,
   isValidUpiId,
   MIN_PASSWORD_LENGTH,
+  normalizeIndianMobile,
 } from '../validation.js'
 
 function BrandMark() {
@@ -212,13 +215,17 @@ export function ShopProfileScreen({ user, onSaved, onLogout }) {
       setError('Enter a valid UPI ID, such as name@bank.')
       return
     }
+    if (phone.trim() && !isValidIndianMobile(phone)) {
+      setError(INVALID_INDIAN_MOBILE_MESSAGE)
+      return
+    }
 
     setBusy(true)
     try {
       const profile = await saveShopProfile(user.id, {
         shop_name: shopName.trim(),
         owner_name: ownerName.trim(),
-        phone: phone.trim() || null,
+        phone: phone.trim() ? normalizeIndianMobile(phone) : null,
         upi_id: trimmedUpiId || null,
       })
       onSaved(profile)

@@ -10,3 +10,13 @@ export function formatBalance(amount) {
   })
   return amount < 0 ? `Advance ₹${formatted}` : `₹${formatted}`
 }
+
+export function getBalancePresentation(amount) {
+  if (amount < 0) {
+    return { label: formatBalance(amount), tone: 'advance' }
+  }
+  if (amount > 0) {
+    return { label: `Owes ${formatBalance(amount)}`, tone: 'owed' }
+  }
+  return { label: formatBalance(amount), tone: 'settled' }
+}

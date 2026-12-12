@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  applyConversationTransactionAction,
   confirmConversationHistoryClear,
   getConversationCustomerId,
   getCustomerConversationMessages,
@@ -30,6 +31,52 @@ test('keeps unassigned legacy history in only the default customer timeline', ()
     getCustomerConversationMessages(messages, 'customer-two', 'customer-one'),
     [messages[2]],
   )
+})
+
+test('keeps transaction confirmation cards aligned with edit, reverse, delete, and undo actions', () => {
+  const original = [
+    {
+      id: 'message-one',
+      kind: 'confirmation',
+      transactionId: 'transaction-one',
+      amount: 100,
+      transactionType: 'loan',
+      status: 'confirmed',
+      undoExpiresAt: 123,
+    },
+    {
+      id: 'message-two',
+      kind: 'confirmation',
+      transactionId: 'transaction-two',
+      amount: 50,
+      transactionType: 'repayment',
+      status: 'confirmed',
+      undoExpiresAt: 456,
+    },
+  ]
+
+  const edited = applyConversationTransactionAction(original, 'transaction-one', 'edit', {
+    amount: 175,
+    transactionType: 'repayment',
+  })
+  assert.equal(edited[0].amount, 175)
+  assert.equal(edited[0].transactionType, 'repayment')
+  assert.equal(edited[0].status, 'confirmed')
+  assert.equal(edited[1], original[1])
+
+  for (const [action, expectedStatus] of [
+    ['reverse', 'reversed'],
+    ['delete', 'deleted'],
+    ['undo', 'undone'],
+  ]) {
+    const updated = applyConversationTransactionAction(original, 'transaction-one', action)
+    assert.equal(updated[0].status, expectedStatus, action)
+    assert.equal(updated[0].undoExpiresAt, null, action)
+    assert.equal(updated[1], original[1], action)
+  }
+
+  assert.equal(original[0].amount, 100)
+  assert.equal(original[0].status, 'confirmed')
 })
 
 test('assigns a parsed customer or balance-query contact to its conversation', () => {

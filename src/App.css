@@ -259,7 +259,16 @@
   padding: 6px 0;
 }
 
-.archived-customers span {
+.archived-customer-name {
+  flex: 1;
+}
+
+.archived-customers .balance-badge {
+  flex: 0 0 auto;
+  font-size: 9px;
+}
+
+.archived-customers .archived-customer-name {
   min-width: 0;
   overflow: hidden;
   color: #526159;
@@ -568,6 +577,32 @@
   font-size: 11px;
   font-weight: 650;
   white-space: nowrap;
+}
+
+.balance-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.balance-owed {
+  color: #1d7148;
+  background: #e7f4eb;
+}
+
+.balance-advance {
+  color: #80530d;
+  background: #fff1d2;
+}
+
+.balance-settled {
+  color: #65736a;
+  background: #eef1ee;
 }
 
 .sidebar-footer {
@@ -974,6 +1009,31 @@
   color: var(--green) !important;
 }
 
+.undo-expired-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  color: #80530d;
+  font-size: 11px;
+}
+
+.undo-expired-actions button {
+  padding: 2px 0;
+  color: #80530d;
+  background: transparent;
+  border: 0;
+  font-size: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.undo-expired-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .customer-picker {
   display: grid;
   gap: 8px;
@@ -1025,8 +1085,11 @@
 }
 
 .balance-result strong {
-  color: #218253;
   font-size: 15px;
+}
+
+.balance-result strong.balance-badge {
+  font-size: 11px;
 }
 
 .today-summary {
@@ -1195,6 +1258,21 @@
   background: #fff5da;
   font-size: 11px;
   text-align: center;
+}
+
+.notice-success {
+  color: #17613c;
+  background: #e5f4e9;
+}
+
+.notice-warning {
+  color: #765a24;
+  background: #fff5da;
+}
+
+.notice-error {
+  color: #9c2929;
+  background: #fdeaea;
 }
 
 .customer-dialog-backdrop {

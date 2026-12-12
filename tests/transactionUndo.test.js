@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   canUndoTransaction,
@@ -15,4 +16,14 @@ test('allows undo only inside the 30-second window', () => {
   assert.equal(canUndoTransaction(deadline, deadline - 1), true)
   assert.equal(canUndoTransaction(deadline, deadline), false)
   assert.equal(canUndoTransaction(null, now), false)
+})
+
+test('expired undo entries offer History instead of an active Undo action', async () => {
+  const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
+
+  assert.match(appSource, /const undoExpired = status === 'confirmed' && !canUndo/)
+  assert.match(appSource, /<span>Undo expired<\/span>/)
+  assert.match(appSource, />\s*Edit in History\s*</)
+  assert.match(appSource, /\{undoExpired && \([\s\S]*?Edit in History/)
+  assert.match(appSource, /\{canUndo && \([\s\S]*?onClick=\{onUndo\}/)
 })

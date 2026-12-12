@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { parseMessage, formatRupees } from './messageParser'
-import { formatBalance } from './amounts.js'
+import { formatBalance, getBalancePresentation } from './amounts.js'
 import { contactDetails, detectSourceLanguage, normalizeName } from './contactMatching'
 import { buildLedger } from './ledger.js'
 import {
   confirmConversationHistoryClear,
+  applyConversationTransactionAction,
   getConversationCustomerId,
   getCustomerConversationMessages,
   getCustomerSwitchOptions,
@@ -43,10 +44,14 @@ import {
 import { createWhatsAppReminderUrl } from './whatsappReminder.js'
 import { canUndoTransaction, createUndoDeadline } from './transactionUndo.js'
 import { buildUserMessage } from './conversationInput.js'
+import {
+  INVALID_INDIAN_MOBILE_MESSAGE,
+  isValidIndianMobile,
+  normalizeIndianMobile,
+} from './validation.js'
 import { resolveCustomerSelection } from './customerSelection.js'
 import { filterCustomers } from './customerSearch.js'
 import { getOutstandingTotal, isTransactionActive } from './transactionManagement.js'
-import { isValidIndianMobile, normalizeIndianMobile } from './validation.js'
 import { isPositiveAmount } from './amounts.js'
 import { createAccountSyncChannel } from './accountSync.js'
 import './App.css'
@@ -116,12 +121,12 @@ function UnavailableButton({ label, className = '', wrapperClassName = '', toolt
   ].filter(Boolean).join(' ')
 
   return (
-    <span className={wrapperClasses} data-tooltip="Demo feature not available">
+    <span className={wrapperClasses} data-tooltip="Coming soon">
       <button
         className={className}
         type="button"
-        aria-label={`${label}. Demo feature not available`}
-        title="Demo feature not available"
+        aria-label={`${label}. Coming soon`}
+        title="Coming soon"
         disabled
       >
         {children}
@@ -134,7 +139,13 @@ function Avatar({ initials, color, size = 'regular' }) {
   return <div className={`avatar avatar-${color} avatar-${size}`}>{initials}</div>
 }
 
-function ConfirmationCard({ message, onConfirm, onCancel, onUndo, undoNow }) {
+function ConfirmationCard({
+  message,
+  onConfirm,
+  onCancel,
+  onUndo,
+  onEditInHistory,
+}) {
   const {
     contact,
     amount,
@@ -144,7 +155,15 @@ function ConfirmationCard({ message, onConfirm, onCancel, onUndo, undoNow }) {
     undoExpiresAt,
   } = message
   const isPending = status === undefined
-  const canUndo = status === 'confirmed' && canUndoTransaction(undoExpiresAt, undoNow)
+  const canUndo = status === 'confirmed' && canUndoTransaction(undoExpiresAt)
+  const undoExpired = status === 'confirmed' && !canUndo
+  const statusLabel = {
+    confirmed: 'Added to khata',
+    undone: 'Entry undone',
+    reversed: 'Entry reversed',
+    deleted: 'Entry deleted',
+    cancelled: 'Entry cancelled',
+  }[status] ?? 'Entry status updated'
   const description =
     transactionType === 'repayment'
       ? `${contact} ne ${formatRupees(amount)} jama kiya`
@@ -174,17 +193,25 @@ function ConfirmationCard({ message, onConfirm, onCancel, onUndo, undoNow }) {
         </>
       ) : (
         <p className="confirmation-status">
-          <Icon name="check" size={14} />
+          {status === 'confirmed' && <Icon name="check" size={14} />}
           <span>
-            {status === 'confirmed'
-              ? 'Added to khata'
-              : status === 'undone'
-                ? 'Entry undone'
-                : 'Entry cancelled'}
+            {statusLabel}
             {status === 'confirmed' && ignoredAmount > 0 &&
               ` · ${formatRupees(ignoredAmount)} extra ignored`}
           </span>
         </p>
+      )}
+      {undoExpired && (
+        <div className="undo-expired-actions">
+          <span>Undo expired</span>
+          <button
+            type="button"
+            disabled={!message.customerId}
+            onClick={onEditInHistory}
+          >
+            Edit in History
+          </button>
+        </div>
       )}
       {canUndo && (
         <div className="confirmation-actions">
@@ -245,9 +272,12 @@ function MessageBubble({
   onIdentityCancel,
   onCustomerSelect,
   onCreateCustomer,
-  undoNow,
+  onEditInHistory,
 }) {
   const isAssistant = message.role === 'assistant'
+  const balancePresentation = message.balance
+    ? getBalancePresentation(message.balance.amount)
+    : null
 
   return (
     <div className={`message-row ${isAssistant ? 'message-assistant' : 'message-user'}`}>
@@ -259,7 +289,7 @@ function MessageBubble({
             onConfirm={() => onConfirm(message.id)}
             onCancel={() => onCancel(message.id)}
             onUndo={() => onUndo(message.id)}
-            undoNow={undoNow}
+            onEditInHistory={() => onEditInHistory(message.customerId)}
           />
         ) : message.kind === 'identity-confirmation' ? (
           <IdentityConfirmationCard
@@ -287,7 +317,9 @@ function MessageBubble({
         {message.balance && (
           <div className="balance-result">
             <span>{message.balance.contact} ka baaki</span>
-            <strong>{formatBalance(message.balance.amount)}</strong>
+            <strong className={`balance-badge balance-${balancePresentation.tone}`}>
+              {balancePresentation.label}
+            </strong>
           </div>
         )}
         {message.allSummary && (
@@ -388,7 +420,7 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive, ledgerSyncing }) {
       return
     }
     if (!isArchive && phone.trim() && !isValidIndianMobile(phone)) {
-      setError('Enter a valid 10-digit Indian mobile number, with optional +91 or 91 prefix.')
+      setError(INVALID_INDIAN_MOBILE_MESSAGE)
       return
     }
     setSaving(true)
@@ -624,7 +656,7 @@ function App() {
   const [draft, setDraft] = useState('')
   const [activeContact, setActiveContact] = useState('Ramesh')
   const [listening, setListening] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(null)
   const [customerDialog, setCustomerDialog] = useState(null)
   const [transactionHistoryCustomerId, setTransactionHistoryCustomerId] = useState(null)
   const [customerMenuId, setCustomerMenuId] = useState(null)
@@ -634,14 +666,13 @@ function App() {
   const [messagesLoading, setMessagesLoading] = useState(true)
   const [pdfExporter, setPdfExporter] = useState(null)
   const [pdfExporting, setPdfExporting] = useState(false)
-  const [undoNow, setUndoNow] = useState(0)
+  const [undoNow, setUndoNow] = useState(() => Date.now())
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
   const accountSyncChannel = useRef(null)
   const recognitionRef = useRef(null)
   const parserContactsRef = useRef([])
   const noticeTimeoutRef = useRef(null)
-  const undoTimeoutRef = useRef(null)
   const messageWrites = useRef(Promise.resolve())
   const authUserIdRef = useRef(null)
   const requestAccountRefresh = useCallback(() => {
@@ -652,6 +683,42 @@ function App() {
     requestAccountRefresh()
     accountSyncChannel.current?.announceUpdate()
   }, [requestAccountRefresh])
+
+  function clearNotice() {
+    window.clearTimeout(noticeTimeoutRef.current)
+    noticeTimeoutRef.current = null
+    setNotice(null)
+  }
+
+  function showNotice(message, type = 'error') {
+    window.clearTimeout(noticeTimeoutRef.current)
+    setNotice({ message, type })
+    noticeTimeoutRef.current = window.setTimeout(() => {
+      noticeTimeoutRef.current = null
+      setNotice(null)
+    }, 4000)
+  }
+
+  useEffect(() => () => {
+    window.clearTimeout(noticeTimeoutRef.current)
+  }, [])
+
+  useEffect(() => {
+    const now = Date.now()
+    const nextExpiration = messages
+      .filter((message) => message.status === 'confirmed')
+      .map((message) => message.undoExpiresAt)
+      .filter((deadline) => Number.isFinite(deadline) && deadline > undoNow)
+      .sort((first, second) => first - second)[0]
+
+    if (nextExpiration === undefined) return undefined
+
+    const timer = window.setTimeout(
+      () => setUndoNow(Date.now()),
+      Math.max(0, nextExpiration - now),
+    )
+    return () => window.clearTimeout(timer)
+  }, [messages, undoNow])
 
   useEffect(() => {
     let active = true
@@ -748,13 +815,15 @@ function App() {
     const channel = createAccountSyncChannel(authenticatedUserId, requestAccountRefresh)
     accountSyncChannel.current = channel
     const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') requestAccountRefresh()
+      if (document.visibilityState !== 'visible') return
+      requestAccountRefresh()
+      setUndoNow(Date.now())
     }
-    window.addEventListener('focus', requestAccountRefresh)
+    window.addEventListener('focus', refreshWhenVisible)
     document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
-      window.removeEventListener('focus', requestAccountRefresh)
+      window.removeEventListener('focus', refreshWhenVisible)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       if (accountSyncChannel.current === channel) accountSyncChannel.current = null
       channel?.close()
@@ -844,7 +913,7 @@ function App() {
       .catch((error) => {
         if (!active) return
         console.error('Failed to load conversation history:', error)
-        setNotice('Could not load conversation history from the database.')
+        showNotice('Could not load conversation history from the database.', 'error')
         setMessagesLoading(false)
       })
 
@@ -862,7 +931,7 @@ function App() {
       .catch((error) => {
         if (!active) return
         console.error('Failed to load PDF export:', error)
-        setNotice('Could not prepare the ledger PDF. Please try again later.')
+        showNotice('Could not prepare the ledger PDF. Please try again later.', 'error')
       })
 
     return () => {
@@ -871,14 +940,41 @@ function App() {
   }, [])
 
   function queueMessageWrite(write, failureMessage) {
-    messageWrites.current = messageWrites.current
-      .then(write)
+    const queuedWrite = messageWrites.current
+      .then(async () => {
+        await write()
+        return true
+      })
       .catch((error) => {
         console.error('Failed to persist conversation:', error)
-        setNotice(failureMessage)
-        window.clearTimeout(noticeTimeoutRef.current)
-        noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+        showNotice(failureMessage, 'error')
+        return false
       })
+    messageWrites.current = queuedWrite
+    return queuedWrite
+  }
+
+  async function updateTransactionMessages(transactionId, action, changes) {
+    const updatedMessages = applyConversationTransactionAction(
+      messages,
+      transactionId,
+      action,
+      changes,
+    )
+    const changedMessages = updatedMessages.filter(
+      (message, index) => message !== messages[index],
+    )
+    if (!changedMessages.length) return true
+
+    const messagesById = new Map(changedMessages.map((message) => [message.id, message]))
+    setMessages((current) => current.map((message) => messagesById.get(message.id) ?? message))
+    const writeResults = await Promise.all(changedMessages.map((message) =>
+      queueMessageWrite(
+        () => updateMessage(message, authenticatedUserId),
+        'Could not update the saved conversation.',
+      ),
+    ))
+    return writeResults.every(Boolean)
   }
 
   async function handleLogout() {
@@ -896,9 +992,10 @@ function App() {
     const { error } = await logout()
     if (error) {
       console.error('Failed to log out:', error)
-      setNotice('Could not log out. Please try again.')
+      showNotice('Could not log out. Please try again.', 'error')
       return error
     }
+    clearNotice()
     return null
   }
 
@@ -992,6 +1089,7 @@ function App() {
       console.error('Failed to save customer:', error)
       throw new Error('Could not save this customer. Please try again.')
     }
+    clearNotice()
     if (previousCustomer) {
       savedCustomer = {
         ...savedCustomer,
@@ -1066,6 +1164,7 @@ function App() {
       throw new Error('Could not archive this customer. Please try again.')
     }
 
+    clearNotice()
     setAllCustomers((current) => current.map((entry) =>
       entry.id === customer.id ? archivedCustomer : entry,
     ))
@@ -1089,6 +1188,7 @@ function App() {
       throw new Error('Could not restore this customer. Please try again.')
     }
 
+    clearNotice()
     const customerWithAliases = {
       ...restoredCustomer,
       aliases: customer.aliases ?? customer.customer_aliases ?? [],
@@ -1103,9 +1203,10 @@ function App() {
 
   function sendMessage(text) {
     if (ledgerSyncing) {
-      setNotice('Syncing your latest ledger. Please try again in a moment.')
+      showNotice('Syncing your latest ledger. Please try again in a moment.', 'warning')
       return
     }
+    clearNotice()
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
     const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current, activeContact)
     const matchAudit = parsed.matchAudit
@@ -1121,7 +1222,7 @@ function App() {
         'not_found',
     }, authenticatedUserId).catch((error) => {
       console.error('Failed to record customer match:', error)
-      setNotice('Could not save customer match details.')
+      showNotice('Could not save customer match details.', 'error')
     })
     const customerId = getConversationCustomerId(parsed, activeContact, customers)
     const conversationMessages = [
@@ -1171,7 +1272,7 @@ function App() {
         allCustomers.find((entry) => entry.name === identityMessage.contact)
     const alias = identityMessage.matchedText?.trim()
     if (!customer || !alias) {
-      setNotice('Could not confirm this customer. Please try again.')
+      showNotice('Could not confirm this customer. Please try again.', 'error')
       return
     }
 
@@ -1192,10 +1293,11 @@ function App() {
       updateCustomersWithAlias(savedAlias)
     } catch (error) {
       console.error('Failed to learn customer alias:', error)
-      setNotice('Could not remember this customer spelling. Please try again.')
+      showNotice('Could not remember this customer spelling. Please try again.', 'error')
       return
     }
 
+    clearNotice()
     let resolvedMessage
     if (identityMessage.amount !== null && identityMessage.transactionType !== 'unknown') {
       resolvedMessage = {
@@ -1270,7 +1372,7 @@ function App() {
     const customer = allCustomers.find((entry) => entry.id === transaction.customerId)
     if (!customer) {
       resolvedTransactions.current.delete(id)
-      setNotice('Could not identify the customer for this transaction.')
+      showNotice('Could not identify the customer for this transaction.', 'error')
       return
     }
 
@@ -1285,11 +1387,10 @@ function App() {
     } catch (error) {
       resolvedTransactions.current.delete(id)
       console.error('Failed to save transaction:', error)
-      setNotice('Could not save the transaction. Please try again.')
-      window.clearTimeout(noticeTimeoutRef.current)
-      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+      showNotice('Could not save the transaction. Please try again.', 'error')
       return
     }
+    clearNotice()
     announceAccountDataChange()
     const undoExpiresAt = createUndoDeadline()
     setMessages((current) => current.map((message) =>
@@ -1305,8 +1406,6 @@ function App() {
         : message,
     ))
     setUndoNow(new Date().getTime())
-    window.clearTimeout(undoTimeoutRef.current)
-    undoTimeoutRef.current = window.setTimeout(() => setUndoNow(Date.now()), 30_000)
     queueMessageWrite(
       () => updateMessage({
         ...transaction,
@@ -1333,7 +1432,7 @@ function App() {
       !transactionMessage.transactionId ||
       !canUndoTransaction(transactionMessage.undoExpiresAt)
     ) {
-      setNotice('The undo window has ended.')
+      showNotice('Undo expired. Edit this entry in History.', 'warning')
       return
     }
 
@@ -1341,22 +1440,19 @@ function App() {
       await undoTransaction(transactionMessage.transactionId, authenticatedUserId)
     } catch (error) {
       console.error('Failed to undo transaction:', error)
-      setNotice('Could not undo this transaction. Please try again.')
+      showNotice('Could not undo this transaction. Please try again.', 'error')
       return
     }
-    announceAccountDataChange()
-    const undoneMessage = {
-      ...transactionMessage,
-      status: 'undone',
-      undoExpiresAt: null,
-    }
-    setMessages((current) => current.map((message) =>
-      message.id === id ? undoneMessage : message,
-    ))
-    queueMessageWrite(
-      () => updateMessage(undoneMessage, authenticatedUserId),
-      'Could not save the transaction undo.',
+    const conversationUpdated = await updateTransactionMessages(
+      transactionMessage.transactionId,
+      'undo',
     )
+    announceAccountDataChange()
+    if (conversationUpdated) {
+      clearNotice()
+    } else {
+      showNotice('The ledger was updated, but its chat entry could not be saved.', 'error')
+    }
 
     addAssistantMessage({
       text: `${transactionMessage.contact} ka entry undo kar diya.`,
@@ -1374,8 +1470,21 @@ function App() {
     } else {
       throw new Error(`Unsupported transaction action: ${action}`)
     }
+    const conversationUpdated = await updateTransactionMessages(
+      transaction.id,
+      action,
+      changes,
+    )
     announceAccountDataChange()
-    setNotice(`Transaction ${action === 'edit' ? 'edited' : action === 'reverse' ? 'reversed' : 'deleted'} successfully.`)
+    if (conversationUpdated) {
+      clearNotice()
+      showNotice(
+        `Transaction ${action === 'edit' ? 'edited' : action === 'reverse' ? 'reversed' : 'deleted'} successfully.`,
+        'success',
+      )
+    } else {
+      showNotice('The ledger was updated, but its chat entry could not be saved.', 'error')
+    }
   }
 
   function cancelEntry(id) {
@@ -1410,7 +1519,6 @@ function App() {
       recognition.abort()
     }
 
-    window.clearTimeout(noticeTimeoutRef.current)
     window.speechSynthesis?.cancel()
     resolvedTransactions.current.clear()
     queueMessageWrite(
@@ -1421,7 +1529,7 @@ function App() {
     setDraft('')
     setActiveContact('Ramesh')
     setListening(false)
-    setNotice('')
+    clearNotice()
   }
 
   async function downloadCurrentLedger() {
@@ -1436,11 +1544,10 @@ function App() {
           (transaction) => transaction.customerId === activeCustomer.id,
         ),
       })
+      clearNotice()
     } catch (error) {
       console.error('Failed to export ledger PDF:', error)
-      setNotice('Could not download the ledger PDF. Please try again.')
-      window.clearTimeout(noticeTimeoutRef.current)
-      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+      showNotice('Could not download the ledger PDF. Please try again.', 'error')
     } finally {
       setPdfExporting(false)
     }
@@ -1454,9 +1561,7 @@ function App() {
     if (recognitionRef.current) return
 
     if (!SpeechRecognition) {
-      setNotice('Voice input isn’t available in this browser. You can type your message instead.')
-      window.clearTimeout(noticeTimeoutRef.current)
-      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+      showNotice('Voice input isn’t available in this browser. You can type your message instead.', 'warning')
       return
     }
 
@@ -1465,6 +1570,7 @@ function App() {
     recognition.lang = 'hi-IN'
     recognition.interimResults = false
     recognition.onresult = (event) => {
+      clearNotice()
       const transcript = event.results[0][0].transcript
       const normalizedTranscript = normalizeName(transcript)
       const pendingConfirmation = [...visibleMessages].reverse().find(
@@ -1502,9 +1608,7 @@ function App() {
     }
     recognition.onerror = () => {
       setListening(false)
-      setNotice('Could not hear that. Please try again or type your message.')
-      window.clearTimeout(noticeTimeoutRef.current)
-      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+      showNotice('Could not hear that. Please try again or type your message.', 'error')
     }
     recognition.onend = () => {
       setListening(false)
@@ -1516,9 +1620,7 @@ function App() {
       recognitionRef.current = null
       setListening(false)
       console.error('Failed to start voice recognition:', startError)
-      setNotice('Could not start voice input. Check microphone permissions or type your message.')
-      window.clearTimeout(noticeTimeoutRef.current)
-      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
+      showNotice('Could not start voice input. Check microphone permissions or type your message.', 'error')
     }
   }
 
@@ -1650,6 +1752,7 @@ function App() {
         <nav className="contact-list" aria-label="Chats">
           {visibleCustomers.map((customer) => {
             const presentation = getCustomerPresentation(customer.name)
+            const balancePresentation = getBalancePresentation(ledger[customer.name] ?? 0)
             return (
               <div className="customer-entry" key={customer.id}>
                 <button
@@ -1665,8 +1768,11 @@ function App() {
                     <span className="contact-name">{customer.name}</span>
                     <span className="contact-note">{customer.phone || presentation.note}</span>
                   </span>
-                  <span className="contact-amount" aria-live="polite">
-                    {ledgerSyncing ? 'Updating…' : formatBalance(ledger[customer.name] ?? 0)}
+                  <span
+                    className={`contact-amount balance-badge balance-${balancePresentation.tone}`}
+                    aria-live="polite"
+                  >
+                    {ledgerSyncing ? 'Updating…' : balancePresentation.label}
                   </span>
                 </button>
                 <button
@@ -1722,23 +1828,26 @@ function App() {
         {visibleArchivedCustomers.length > 0 && (
           <section className="archived-customers">
             <strong>Archived Customers</strong>
-            {visibleArchivedCustomers.map((customer) => (
-              <div key={customer.id}>
-                <span>
-                  {customer.name}
-                  {!ledgerSyncing && (ledger[customer.name] ?? 0) > 0 &&
-                    ` · owes ${formatRupees(ledger[customer.name])}`}
-                  {!ledgerSyncing && (ledger[customer.name] ?? 0) < 0 &&
-                    ` · ${formatBalance(ledger[customer.name])}`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void restoreSelectedCustomer(customer)}
-                >
-                  Restore / Unarchive
-                </button>
-              </div>
-            ))}
+            {visibleArchivedCustomers.map((customer) => {
+              const balance = ledger[customer.name] ?? 0
+              const balancePresentation = getBalancePresentation(balance)
+              return (
+                <div key={customer.id}>
+                  <span className="archived-customer-name">{customer.name}</span>
+                  {!ledgerSyncing && balance !== 0 && (
+                    <span className={`balance-badge balance-${balancePresentation.tone}`}>
+                      {balancePresentation.label}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void restoreSelectedCustomer(customer)}
+                  >
+                    Restore / Unarchive
+                  </button>
+                </div>
+              )
+            })}
           </section>
         )}
 
@@ -1860,10 +1969,11 @@ function App() {
                           onClick={() => {
                             void restoreSelectedCustomer(customer)
                               .then(() => {
+                                  clearNotice()
                                 setCustomerSearch('')
                                 setMobileCustomerMenuOpen(false)
                               })
-                              .catch((error) => setNotice(error.message))
+                                .catch((error) => showNotice(error.message, 'error'))
                           }}
                         >
                           Restore
@@ -1996,14 +2106,22 @@ function App() {
                 onIdentityCancel={cancelCustomerIdentity}
                 onCustomerSelect={confirmCustomerIdentity}
                 onCreateCustomer={openCreateCustomerSuggestion}
-                undoNow={undoNow}
+                onEditInHistory={(customerId) => setTransactionHistoryCustomerId(customerId)}
               />
             ))}
           </div>
           <div className="chat-tip"><span>🔒</span> Your messages and ledger are private to your account.</div>
         </div>
 
-        {notice && <div className="notice" role="status">{notice}</div>}
+        {notice && (
+          <div
+            className={`notice notice-${notice.type}`}
+            role={notice.type === 'error' ? 'alert' : 'status'}
+            aria-live={notice.type === 'error' ? 'assertive' : 'polite'}
+          >
+            {notice.message}
+          </div>
+        )}
         <Composer
           draft={draft}
           setDraft={setDraft}

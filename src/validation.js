@@ -1,10 +1,13 @@
 export const MIN_PASSWORD_LENGTH = 8
+export const INVALID_INDIAN_MOBILE_MESSAGE =
+  'Enter a valid 10-digit Indian mobile number, with optional +91 or 91 prefix.'
+
+const indianMobilePattern = /^(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5})$/
 
 export function normalizeIndianMobile(value) {
   if (typeof value !== 'string') return ''
-  const digits = value.replace(/\D/g, '')
-  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2)
-  return digits.length === 10 ? digits : ''
+  const match = value.trim().match(indianMobilePattern)
+  return match ? match[1].replace(/[\s-]/g, '') : ''
 }
 
 export function isValidIndianMobile(value) {

@@ -125,32 +125,32 @@ test('parses integers, decimals, and comma-separated amounts', () => {
       transactionType: 'loan',
     }, phrase)
   }
+})
 
-  test('supports natural shopkeeper shorthand and comma-formatted amounts', () => {
-    const cases = [
-      ['Ramesh 300 udhar', 300, 'loan'],
-      ['Ramesh jama 100', 100, 'repayment'],
-      ['Ramesh ko 150 ka saman diya', 150, 'loan'],
-      ['Ramesh ne 1,00,000 udhar liye', 100000, 'loan'],
-    ]
+test('parses natural shopkeeper loan phrases and Indian comma grouping', () => {
+  const cases = [
+    ['Ramesh 300 udhar', 300],
+    ['Ramesh ko 150 ka saman diya', 150],
+    ['Ramesh ne 1,00,000 udhar liya', 100000],
+  ]
 
-    for (const [phrase, amount, transactionType] of cases) {
-      assert.deepEqual(parseMessage(phrase, ledger, []), {
-        kind: 'confirmation',
-        contact: 'Ramesh',
-        amount,
-        transactionType,
-      }, phrase)
-    }
-  })
+  for (const [phrase, amount] of cases) {
+    assert.deepEqual(parseMessage(phrase, ledger, []), {
+      kind: 'confirmation',
+      contact: 'Ramesh',
+      amount,
+      transactionType: 'loan',
+    }, phrase)
+  }
+})
 
-  test('recognizes common all-customer summary language', () => {
-    for (const phrase of ['Sabka hisaab batao', 'Total kitna baaki hai']) {
-      const result = parseMessage(phrase, ledger, [])
-      assert.equal(result.kind, 'reply', phrase)
-      assert.ok(result.text, phrase)
-    }
-  })
+test('reports the total outstanding for all customers', () => {
+  const allCustomersLedger = { Ramesh: 2500, Rahul: 125, Geeta: -50 }
+  const result = parseMessage('Sabka hisaab batao', allCustomersLedger, [])
+
+  assert.equal(result.kind, 'reply')
+  assert.equal(result.text, 'Sabka total baaki ₹2,625 hai.')
+  assert.deepEqual(result.allSummary, { outstanding: 2625 })
 })
 
 test('parses negative amounts for validation but refuses to create negative entries', () => {

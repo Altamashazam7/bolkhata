@@ -117,9 +117,18 @@ test('total to collect excludes advances but includes archived debt', () => {
     { name: 'Ramesh', archived: false },
     { name: 'Rahul', archived: true },
   ]
-  const ledger = { Ramesh: -49.5, Rahul: 75 }
+  const ledger = { Ramesh: 2500, Rahul: 125, Geeta: -50 }
 
-  assert.equal(getOutstandingTotal(customers, ledger), 75)
+  assert.equal(getOutstandingTotal(customers, ledger), 2625)
+})
+
+test('sidebar total includes active and archived customers', async () => {
+  const appSource = await readFile(
+    new URL('../src/App.jsx', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(appSource, /getOutstandingTotal\(allCustomers, ledger\)/)
 })
 
 test('formats negative balances as advances', () => {

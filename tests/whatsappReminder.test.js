@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { createWhatsAppReminderUrl } from '../src/whatsappReminder.js'
+
+test('desktop and mobile reminder links open in a separate tab', async () => {
+  const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  const links = [...appSource.matchAll(/<a[\s\S]*?href=\{reminderUrl\}[\s\S]*?<\/a>/g)]
+
+  assert.equal(links.length, 2)
+  for (const [link] of links) {
+    assert.match(link, /target="_blank"/)
+    assert.match(link, /rel="noopener noreferrer"/)
+  }
+})
 
 test('creates a WhatsApp reminder link with the required message', () => {
   const link = createWhatsAppReminderUrl('+91 98765-43210', 'Ramesh', 1200)
