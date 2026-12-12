@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf'
+import { formatBalance } from '../amounts.js'
 
 const devanagariFontUrl = new URL('./fonts/NotoSansDevanagari.ttf', import.meta.url)
 const bengaliFontUrl = new URL('./fonts/NotoSansBengali.ttf', import.meta.url)
@@ -67,6 +68,7 @@ export async function createLedgerPdf({
   const usesBengali = /[\u0980-\u09ff]/.test(customerName)
   const usesDevanagari = /[\u0900-\u097f]/.test(customerName)
   let customerNameFont = 'helvetica'
+  let hasDevanagariFont = false
 
   if (usesBengali) {
     await addCustomerNameFont(pdf, bengaliFontUrl, 'NotoSansBengali.ttf', 'NotoSansBengali')
@@ -79,6 +81,16 @@ export async function createLedgerPdf({
       'NotoSansDevanagari',
     )
     customerNameFont = 'NotoSansDevanagari'
+    hasDevanagariFont = true
+  }
+
+  if (!hasDevanagariFont) {
+    await addCustomerNameFont(
+      pdf,
+      devanagariFontUrl,
+      'NotoSansDevanagari.ttf',
+      'NotoSansDevanagari',
+    )
   }
 
   const margin = 14
@@ -127,7 +139,11 @@ export async function createLedgerPdf({
     fontSize: 12,
     bold: true,
   })
-  writeLine(`Current balance: ${formatPdfAmount(currentBalance)}`, { fontSize: 12, bold: true })
+  writeLine(`Current balance: ${formatBalance(currentBalance)}`, {
+    fontName: 'NotoSansDevanagari',
+    fontSize: 12,
+    bold: true,
+  })
   writeLine(`Generated: ${formatPdfDate(generatedAt)}`, { color: [100, 116, 106] })
 
   cursorY += 3
@@ -157,7 +173,10 @@ export async function createLedgerPdf({
   return pdf
 }
 
-export async function exportLedgerPdf(ledger) {
+export async function exportLedgerPdf(
+  ledger,
+  savePdf = (pdf, filename) => pdf.save(filename),
+) {
   const pdf = await createLedgerPdf(ledger)
-  pdf.save(getFilename(ledger.customerName))
+  savePdf(pdf, getFilename(ledger.customerName))
 }

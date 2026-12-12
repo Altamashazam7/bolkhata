@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { formatBalance, parseMessage, formatRupees } from './messageParser'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { parseMessage, formatRupees } from './messageParser'
+import { formatBalance } from './amounts.js'
 import { contactDetails, detectSourceLanguage, normalizeName } from './contactMatching'
 import { buildLedger } from './ledger.js'
 import {
@@ -17,7 +18,6 @@ import {
   restoreCustomer,
   updateCustomer,
 } from './services/customerService.js'
-import { getCustomerBalance } from './services/balanceService.js'
 import { clearMessages, getMessages, saveMessages, updateMessage } from './services/messageService.js'
 import {
   createTransaction,
@@ -48,6 +48,7 @@ import { filterCustomers } from './customerSearch.js'
 import { getOutstandingTotal, isTransactionActive } from './transactionManagement.js'
 import { isValidIndianMobile, normalizeIndianMobile } from './validation.js'
 import { isPositiveAmount } from './amounts.js'
+import { createAccountSyncChannel } from './accountSync.js'
 import './App.css'
 
 const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
@@ -371,7 +372,7 @@ function Composer({
   )
 }
 
-function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
+function CustomerDialog({ dialog, onClose, onSave, onArchive, ledgerSyncing }) {
   const { mode, customer } = dialog
   const [name, setName] = useState(customer?.name ?? '')
   const [phone, setPhone] = useState(customer?.phone ?? '')
@@ -441,7 +442,9 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
             <p className="customer-dialog-copy">
               Archive {customer.name}? They will be removed from your active chats, but their transactions and outstanding balance will remain saved.
             </p>
-            {(dialog.balance ?? 0) > 0 && (
+            {ledgerSyncing ? (
+              <p className="customer-dialog-copy" role="status">Updating the latest balance…</p>
+            ) : (dialog.balance ?? 0) > 0 && (
               <p className="customer-dialog-warning">
                 This customer still owes {formatRupees(dialog.balance)}.
               </p>
@@ -451,7 +454,7 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive }) {
               <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
-              <button type="submit" className="customer-danger" disabled={saving}>
+              <button type="submit" className="customer-danger" disabled={saving || ledgerSyncing}>
                 {saving ? 'Archiving…' : 'Archive customer'}
               </button>
             </div>
@@ -613,6 +616,7 @@ function App() {
   const [dataOwnerUserId, setDataOwnerUserId] = useState(null)
   const [dataLoadError, setDataLoadError] = useState('')
   const [dataReload, setDataReload] = useState(0)
+  const [ledgerSyncing, setLedgerSyncing] = useState(false)
   const [ledger, setLedger] = useState(initialLedger)
   const [transactions, setTransactions] = useState([])
   const [customers, setCustomers] = useState([])
@@ -633,12 +637,21 @@ function App() {
   const [undoNow, setUndoNow] = useState(0)
   const messagesContainerRef = useRef(null)
   const resolvedTransactions = useRef(new Set())
+  const accountSyncChannel = useRef(null)
   const recognitionRef = useRef(null)
   const parserContactsRef = useRef([])
   const noticeTimeoutRef = useRef(null)
   const undoTimeoutRef = useRef(null)
   const messageWrites = useRef(Promise.resolve())
   const authUserIdRef = useRef(null)
+  const requestAccountRefresh = useCallback(() => {
+    setLedgerSyncing(true)
+    setDataReload((current) => current + 1)
+  }, [])
+  const announceAccountDataChange = useCallback(() => {
+    requestAccountRefresh()
+    accountSyncChannel.current?.announceUpdate()
+  }, [requestAccountRefresh])
 
   useEffect(() => {
     let active = true
@@ -713,14 +726,40 @@ function App() {
   const archivedCustomers = allCustomers.filter((customer) => customer.archived)
   const visibleCustomers = filterCustomers(customers, customerSearch)
   const visibleArchivedCustomers = filterCustomers(archivedCustomers, customerSearch)
+  const mobileVisibleCustomers = filterCustomers(customers, customerSearch)
   const transactionHistoryCustomer = allCustomers.find(
     (customer) => customer.id === transactionHistoryCustomerId,
   )
+  const displayedCustomerDialog = customerDialog?.mode === 'archive'
+    ? {
+      ...customerDialog,
+      balance: ledger[customerDialog.customer.name] ?? 0,
+    }
+    : customerDialog
   const visibleMessages = getCustomerConversationMessages(
     messages,
     activeCustomerId,
     legacyCustomerId,
   )
+
+  useEffect(() => {
+    if (!authenticatedUserId) return
+
+    const channel = createAccountSyncChannel(authenticatedUserId, requestAccountRefresh)
+    accountSyncChannel.current = channel
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') requestAccountRefresh()
+    }
+    window.addEventListener('focus', requestAccountRefresh)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+
+    return () => {
+      window.removeEventListener('focus', requestAccountRefresh)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      if (accountSyncChannel.current === channel) accountSyncChannel.current = null
+      channel?.close()
+    }
+  }, [authenticatedUserId, requestAccountRefresh])
 
   useEffect(() => {
     if (!authenticatedUserId) return
@@ -765,12 +804,14 @@ function App() {
         )
         setDataOwnerUserId(authenticatedUserId)
         setDataLoadError('')
+        setLedgerSyncing(false)
       })
       .catch((error) => {
         if (!active) return
         console.error('Failed to load transactions:', error)
         setDataOwnerUserId(authenticatedUserId)
         setDataLoadError('Could not load your customer ledger. Please retry.')
+        setLedgerSyncing(false)
       })
 
     return () => {
@@ -967,10 +1008,14 @@ function App() {
       setCustomers((current) => [...current, savedCustomer])
       setLedger((current) => ({ ...current, [savedCustomer.name]: 0 }))
       setActiveContact(savedCustomer.name)
+      announceAccountDataChange()
       return
     }
 
-    if (!previousCustomer) return
+    if (!previousCustomer) {
+      announceAccountDataChange()
+      return
+    }
 
     const previousName = previousCustomer.name
     setMessagesLoading(true)
@@ -1009,6 +1054,7 @@ function App() {
           : message,
       ))
     }
+    announceAccountDataChange()
   }
 
   async function archiveSelectedCustomer(customer) {
@@ -1031,6 +1077,7 @@ function App() {
     if (activeContact === customer.name) {
       setActiveContact(remainingCustomers[0]?.name ?? '')
     }
+    announceAccountDataChange()
   }
 
   async function restoreSelectedCustomer(customer) {
@@ -1051,9 +1098,14 @@ function App() {
     ))
     setCustomers((current) => [...current, customerWithAliases])
     setActiveContact(customerWithAliases.name)
+    announceAccountDataChange()
   }
 
   function sendMessage(text) {
+    if (ledgerSyncing) {
+      setNotice('Syncing your latest ledger. Please try again in a moment.')
+      return
+    }
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
     const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current, activeContact)
     const matchAudit = parsed.matchAudit
@@ -1238,10 +1290,7 @@ function App() {
       noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
       return
     }
-
-    const updatedTransactions = [...transactions, savedTransaction]
-    setTransactions(updatedTransactions)
-    setLedger(buildLedger(allCustomers, updatedTransactions, initialLedger))
+    announceAccountDataChange()
     const undoExpiresAt = createUndoDeadline()
     setMessages((current) => current.map((message) =>
       message.id === id
@@ -1270,26 +1319,8 @@ function App() {
       'Could not update the saved conversation.',
     )
 
-    let updatedBalance
-    try {
-      updatedBalance = await getCustomerBalance(savedTransaction.customerId)
-      setLedger((current) => ({
-        ...current,
-        [transaction.contact]: updatedBalance,
-      }))
-    } catch (error) {
-      console.error('Failed to refresh customer balance:', error)
-      setNotice('The transaction was saved, but the balance could not be refreshed.')
-      window.clearTimeout(noticeTimeoutRef.current)
-      noticeTimeoutRef.current = window.setTimeout(() => setNotice(''), 4000)
-    }
-
     addAssistantMessage({
-      text: updatedBalance === undefined
-        ? 'Entry save ho gayi, lekin balance refresh nahi ho saka.'
-        : updatedBalance < 0
-          ? `${transaction.contact} ka advance ${formatRupees(Math.abs(updatedBalance))} hai.`
-          : `Ho gaya! ${transaction.contact} ka khata update kar diya.`,
+      text: 'Ho gaya! Entry save ho gayi.',
       kind: 'reply',
     }, transaction.customerId)
   }
@@ -1313,12 +1344,7 @@ function App() {
       setNotice('Could not undo this transaction. Please try again.')
       return
     }
-
-    const updatedTransactions = transactions.filter(
-      (transaction) => transaction.id !== transactionMessage.transactionId,
-    )
-    setTransactions(updatedTransactions)
-    setLedger(buildLedger(allCustomers, updatedTransactions, initialLedger))
+    announceAccountDataChange()
     const undoneMessage = {
       ...transactionMessage,
       status: 'undone',
@@ -1332,17 +1358,6 @@ function App() {
       'Could not save the transaction undo.',
     )
 
-    try {
-      const updatedBalance = await getCustomerBalance(transactionMessage.customerId)
-      setLedger((current) => ({
-        ...current,
-        [transactionMessage.contact]: updatedBalance,
-      }))
-    } catch (error) {
-      console.error('Failed to refresh balance after undo:', error)
-      setNotice('The transaction was undone, but the balance could not be refreshed.')
-    }
-
     addAssistantMessage({
       text: `${transactionMessage.contact} ka entry undo kar diya.`,
       kind: 'reply',
@@ -1350,22 +1365,16 @@ function App() {
   }
 
   async function handleTransactionAction(action, transaction, changes) {
-    let savedTransaction
     if (action === 'edit') {
-      savedTransaction = await editTransaction(transaction.id, changes, authenticatedUserId)
+      await editTransaction(transaction.id, changes, authenticatedUserId)
     } else if (action === 'reverse') {
-      savedTransaction = await reverseTransaction(transaction.id, authenticatedUserId)
+      await reverseTransaction(transaction.id, authenticatedUserId)
     } else if (action === 'delete') {
-      savedTransaction = await deleteTransaction(transaction.id, authenticatedUserId)
+      await deleteTransaction(transaction.id, authenticatedUserId)
     } else {
       throw new Error(`Unsupported transaction action: ${action}`)
     }
-
-    const updatedTransactions = transactions.map((entry) =>
-      entry.id === transaction.id ? savedTransaction : entry,
-    )
-    setTransactions(updatedTransactions)
-    setLedger(buildLedger(allCustomers, updatedTransactions, initialLedger))
+    announceAccountDataChange()
     setNotice(`Transaction ${action === 'edit' ? 'edited' : action === 'reverse' ? 'reversed' : 'deleted'} successfully.`)
   }
 
@@ -1514,7 +1523,7 @@ function App() {
   }
 
   const activePresentation = getCustomerPresentation(activeContact)
-  const reminderUrl = activeCustomer?.phone?.trim()
+  const reminderUrl = activeCustomer?.phone?.trim() && !ledgerSyncing
     ? createWhatsAppReminderUrl(
       activeCustomer.phone,
       activeCustomer.name,
@@ -1603,7 +1612,9 @@ function App() {
         <section className="ledger-overview">
           <div className="overview-copy">
             <span className="eyebrow">TOTAL TO COLLECT</span>
-            <strong>{formatRupees(getOutstandingTotal(allCustomers, ledger))}</strong>
+            <strong aria-live="polite">
+              {ledgerSyncing ? 'Updating…' : formatRupees(getOutstandingTotal(allCustomers, ledger))}
+            </strong>
             <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
           </div>
           <div className="overview-icon"><Icon name="book" size={21} /></div>
@@ -1654,7 +1665,9 @@ function App() {
                     <span className="contact-name">{customer.name}</span>
                     <span className="contact-note">{customer.phone || presentation.note}</span>
                   </span>
-                  <span className="contact-amount">{formatRupees(ledger[customer.name] ?? 0)}</span>
+                  <span className="contact-amount" aria-live="polite">
+                    {ledgerSyncing ? 'Updating…' : formatBalance(ledger[customer.name] ?? 0)}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1672,6 +1685,7 @@ function App() {
                     <button
                       type="button"
                       role="menuitem"
+                      disabled={ledgerSyncing}
                       onClick={() => {
                         setCustomerMenuId(null)
                         setCustomerDialog({ mode: 'edit', customer })
@@ -1682,6 +1696,7 @@ function App() {
                     <button
                       type="button"
                       role="menuitem"
+                      disabled={ledgerSyncing}
                       onClick={() => {
                         setCustomerMenuId(null)
                         setCustomerDialog({
@@ -1699,7 +1714,9 @@ function App() {
             )
           })}
           {visibleCustomers.length === 0 && (
-            <p className="customer-list-empty">No matching customers.</p>
+            <p className="customer-list-empty">
+              {allCustomers.length === 0 ? 'No customers yet.' : 'No matching customers.'}
+            </p>
           )}
         </nav>
         {visibleArchivedCustomers.length > 0 && (
@@ -1709,8 +1726,10 @@ function App() {
               <div key={customer.id}>
                 <span>
                   {customer.name}
-                  {(ledger[customer.name] ?? 0) > 0 &&
+                  {!ledgerSyncing && (ledger[customer.name] ?? 0) > 0 &&
                     ` · owes ${formatRupees(ledger[customer.name])}`}
+                  {!ledgerSyncing && (ledger[customer.name] ?? 0) < 0 &&
+                    ` · ${formatBalance(ledger[customer.name])}`}
                 </span>
                 <button
                   type="button"
@@ -1740,7 +1759,7 @@ function App() {
           <div className="mobile-brand"><div className="brand-mark"><Icon name="book" size={18} /></div>bol<span>khata</span></div>
           <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
-            <strong>{activeContact || 'No customers'}</strong>
+            <strong>{activeContact || 'No customers yet'}</strong>
             <span><span className="status-dot" /> Your khata conversation</span>
           </div>
           <button className="reset-button" type="button" aria-label="Clear chat history" onClick={clearConversationHistory}>
@@ -1753,7 +1772,7 @@ function App() {
               type="button"
               aria-label="Download PDF"
               title="Download PDF"
-              disabled={!pdfExporter || pdfExporting}
+              disabled={!pdfExporter || pdfExporting || ledgerSyncing}
               onClick={downloadCurrentLedger}
             >
               <Icon name="download" size={16} />
@@ -1764,6 +1783,8 @@ function App() {
             <button
               className="reset-button"
               type="button"
+              aria-label="Transaction history"
+              disabled={ledgerSyncing}
               onClick={() => setTransactionHistoryCustomerId(activeCustomer.id)}
             >
               <Icon name="book" size={16} />
@@ -1799,12 +1820,21 @@ function App() {
               <Icon name="more" size={20} />
             </button>
             {mobileCustomerMenuOpen && (
-              <div className="customer-menu" role="menu">
-                {getCustomerSwitchOptions(customers, activeCustomerId).map((customer) => (
+              <div className="customer-menu mobile-customer-menu" role="region" aria-label="Customer options">
+                <label className="mobile-customer-search">
+                  <Icon name="search" size={16} />
+                  <input
+                    type="search"
+                    value={customerSearch}
+                    onChange={(event) => setCustomerSearch(event.target.value)}
+                    placeholder="Search customers"
+                    aria-label="Search customers"
+                  />
+                </label>
+                {getCustomerSwitchOptions(mobileVisibleCustomers, activeCustomerId).map((customer) => (
                   <button
                     key={customer.id}
                     type="button"
-                    role="menuitem"
                     aria-current={customer.isActive ? 'page' : undefined}
                     onClick={() => {
                       setActiveContact(customer.name)
@@ -1814,11 +1844,47 @@ function App() {
                     {customer.name}{customer.isActive ? ' · Current' : ''}
                   </button>
                 ))}
+                {mobileVisibleCustomers.length === 0 && (
+                  <p className="mobile-customer-empty">No matching customers.</p>
+                )}
+                {visibleArchivedCustomers.length > 0 && (
+                  <>
+                    <div className="customer-menu-divider" />
+                    <strong className="mobile-archived-heading">Archived customers</strong>
+                    {visibleArchivedCustomers.map((customer) => (
+                      <div className="mobile-archived-customer" key={customer.id}>
+                        <span>{customer.name}</span>
+                        <button
+                          type="button"
+                          disabled={ledgerSyncing}
+                          onClick={() => {
+                            void restoreSelectedCustomer(customer)
+                              .then(() => {
+                                setCustomerSearch('')
+                                setMobileCustomerMenuOpen(false)
+                              })
+                              .catch((error) => setNotice(error.message))
+                          }}
+                        >
+                          Restore
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
                 <div className="customer-menu-divider" />
+                {reminderUrl && (
+                  <a
+                    className="mobile-menu-link"
+                    href={reminderUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Send Reminder
+                  </a>
+                )}
                 <button
                   type="button"
-                  role="menuitem"
-                  disabled={!pdfExporter}
                   onClick={() => {
                     setMobileCustomerMenuOpen(false)
                     setCustomerDialog({ mode: 'create', customer: null })
@@ -1828,8 +1894,7 @@ function App() {
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
-                  disabled={!activeCustomer}
+                  disabled={!activeCustomer || ledgerSyncing}
                   onClick={() => {
                     setMobileCustomerMenuOpen(false)
                     setCustomerDialog({ mode: 'edit', customer: activeCustomer })
@@ -1839,8 +1904,7 @@ function App() {
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
-                  disabled={!activeCustomer}
+                  disabled={!activeCustomer || ledgerSyncing}
                   onClick={() => {
                     setMobileCustomerMenuOpen(false)
                     setCustomerDialog({
@@ -1855,7 +1919,7 @@ function App() {
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!activeCustomer}
+                  disabled={!activeCustomer || ledgerSyncing}
                   onClick={() => {
                     setMobileCustomerMenuOpen(false)
                     setTransactionHistoryCustomerId(activeCustomer.id)
@@ -1863,11 +1927,19 @@ function App() {
                 >
                   Transaction history
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileCustomerMenuOpen(false)
+                    void clearConversationHistory()
+                  }}
+                >
+                  Clear chat history
+                </button>
                 {activeCustomer && (
                   <button
                     type="button"
-                    role="menuitem"
-                    disabled={pdfExporting}
+                    disabled={pdfExporting || ledgerSyncing}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       void downloadCurrentLedger()
@@ -1878,7 +1950,6 @@ function App() {
                 )}
                 <button
                   type="button"
-                  role="menuitem"
                   onClick={() => {
                     setMobileCustomerMenuOpen(false)
                     void handleLogout()
@@ -1947,10 +2018,11 @@ function App() {
       {customerDialog && (
         <CustomerDialog
           key={`${customerDialog.mode}-${customerDialog.customer?.id ?? 'new'}`}
-          dialog={customerDialog}
+          dialog={displayedCustomerDialog}
           onClose={() => setCustomerDialog(null)}
           onSave={saveCustomer}
           onArchive={archiveSelectedCustomer}
+          ledgerSyncing={ledgerSyncing}
         />
       )}
       {transactionHistoryCustomer && (

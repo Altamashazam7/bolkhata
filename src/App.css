@@ -364,6 +364,19 @@
   cursor: pointer;
 }
 
+.mobile-menu-link {
+  display: block;
+  padding: 9px 10px;
+  color: #34443a;
+  border-radius: 7px;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.mobile-menu-link:hover {
+  background: #f0f7f2;
+}
+
 .customer-menu button:hover:not(:disabled) {
   background: #f0f7f2;
 }
@@ -371,6 +384,83 @@
 .customer-menu button:disabled {
   color: #a1aaa3;
   cursor: not-allowed;
+}
+
+.mobile-customer-menu {
+  width: min(320px, calc(100vw - 20px));
+  max-width: calc(100vw - 20px);
+  max-height: min(70svh, 520px);
+  right: 0;
+}
+
+.mobile-customer-search {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 3px 4px 8px;
+  padding: 0 9px;
+  color: #738078;
+  background: #f6f8f6;
+  border: 1px solid #e5ebe6;
+  border-radius: 8px;
+}
+
+.mobile-customer-search input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  color: #293a30;
+  background: transparent;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 13px;
+}
+
+.mobile-customer-empty {
+  margin: 8px 10px;
+  color: #849189;
+  font-size: 12px;
+}
+
+.mobile-archived-heading {
+  display: block;
+  padding: 6px 9px 3px;
+  color: #69776e;
+  font-size: 10px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.mobile-archived-customer {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+}
+
+.mobile-archived-customer span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: #526159;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-archived-customer button {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 7px 9px;
+  color: var(--green);
+  background: #edf7f0;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
 }
 
 .customer-menu-divider {
@@ -1503,6 +1593,12 @@
     padding: 0 15px;
   }
 
+  .chat-header > .reset-button,
+  .chat-header > .reminder-button,
+  .chat-header > .chat-date {
+    display: none;
+  }
+
   .mobile-brand {
     display: flex;
     align-items: center;
@@ -1558,6 +1654,7 @@
 
   .mobile-customer-control {
     display: block;
+    flex: 0 0 auto;
   }
 
   .account-page {
@@ -1608,6 +1705,35 @@
     font-size: 14px;
   }
 
+  .transaction-history-row {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .transaction-history-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .transaction-history-actions button {
+    min-width: 0;
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
+  .transaction-edit-fields {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .transaction-edit-fields select,
+  .transaction-edit-fields input {
+    width: 100%;
+  }
+
   .confirmation-card > p {
     font-size: 12px;
   }
@@ -1635,6 +1761,10 @@
 
   .chat-contact strong {
     font-size: 13px;
+  }
+
+  .chat-contact > span {
+    display: none;
   }
 
   .message-bubble {

@@ -59,6 +59,27 @@ test('parses common Hinglish repayment and lending variants', () => {
   }
 })
 
+test('parses common English repayment phrases for a customer', () => {
+  const customers = [{ name: 'Amit' }]
+  const expected = {
+    kind: 'confirmation',
+    contact: 'Amit',
+    amount: 100,
+    transactionType: 'repayment',
+  }
+
+  for (const phrase of [
+    'Amit paid 100',
+    'Amit gave 100',
+    'Amit returned 100',
+    'Amit repaid 100',
+    'Amit payment 100',
+    'Paid 100 from Amit',
+  ]) {
+    assert.deepEqual(parseMessage(phrase, { Amit: 0 }, [], customers), expected, phrase)
+  }
+})
+
 test('parses Hindi balance question like its Roman spelling', () => {
   const expected = {
     kind: 'reply',

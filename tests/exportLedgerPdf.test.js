@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createLedgerPdf } from '../src/pdf/exportLedgerPdf.js'
+import { formatBalance } from '../src/amounts.js'
+import { createLedgerPdf, exportLedgerPdf } from '../src/pdf/exportLedgerPdf.js'
 
 const originalFetch = globalThis.fetch
 globalThis.fetch = async (url) => new Response(readFileSync(fileURLToPath(url)))
@@ -33,7 +34,6 @@ test('creates a PDF with the customer, balance, date, summary, and transaction r
 
   for (const field of [
     'Customer: Ramesh Sharma',
-    'Current balance: Rs. 1,800',
     'Generated: 09 Dec 2026',
     'Total udhaar: Rs. 2,000',
     'Total jama: Rs. 200',
@@ -43,6 +43,7 @@ test('creates a PDF with the customer, balance, date, summary, and transaction r
   ]) {
     assert.ok(content.includes(field), `PDF should include "${field}"`)
   }
+  assert.ok(content.includes('20b9'), 'PDF balance should map the rupee glyph')
 })
 
 test('creates a valid empty-ledger PDF summary', async () => {
@@ -55,6 +56,37 @@ test('creates a valid empty-ledger PDF summary', async () => {
 
   assert.ok(content.includes('Transactions: 0'))
   assert.ok(content.includes('No transactions recorded.'))
+})
+
+test('labels a negative exported balance as an advance', async () => {
+  const content = (await createLedgerPdf({
+    customerName: 'Amit',
+    currentBalance: -50,
+    generatedAt: new Date('2026-12-09T08:00:00.000Z'),
+    transactions: [],
+  })).output()
+
+  assert.ok(content.toLowerCase().includes('20b9'))
+  assert.equal(content.includes('Rs. -50'), false)
+  assert.equal(formatBalance(-50), 'Advance ₹50')
+})
+
+test('export triggers a download with the customer ledger and current advance balance', async () => {
+  let savedFilename
+  let savedContent
+  await exportLedgerPdf({
+    customerName: 'Amit',
+    currentBalance: -50,
+    generatedAt: new Date('2026-12-09T08:00:00.000Z'),
+    transactions: [],
+  }, (pdf, filename) => {
+    savedFilename = filename
+    savedContent = pdf.output()
+  })
+
+  assert.equal(savedFilename, 'Amit-ledger.pdf')
+  assert.ok(savedContent.toLowerCase().includes('20b9'))
+  assert.equal(savedContent.includes('Rs. -50'), false)
 })
 
 test('embeds a Unicode font for Devanagari customer names', async () => {

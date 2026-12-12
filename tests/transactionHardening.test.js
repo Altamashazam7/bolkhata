@@ -73,7 +73,11 @@ function createTransactionClient(rows, { duplicateCreate = false } = {}) {
 
 test('concurrent retries return the same transaction and create only one entry', async () => {
   const client = createTransactionClient([], { duplicateCreate: true })
-  const repository = createTransactionRepository({
+  const firstTabRepository = createTransactionRepository({
+    client,
+    authenticateUser: async (userId) => userId,
+  })
+  const secondTabRepository = createTransactionRepository({
     client,
     authenticateUser: async (userId) => userId,
   })
@@ -85,12 +89,38 @@ test('concurrent retries return the same transaction and create only one entry',
   }
 
   const [first, second] = await Promise.all([
-    repository.create(input, 'user-1'),
-    repository.create(input, 'user-1'),
+    firstTabRepository.create(input, 'user-1'),
+    secondTabRepository.create(input, 'user-1'),
   ])
 
   assert.equal(first.id, second.id)
   assert.equal(client.rpcCalls.filter(({ name }) => name === 'create_transaction').length, 2)
+})
+
+test('mutation RPCs lock transactions and derive balances from active rows', async () => {
+  const integrityMigration = await readFile(
+    new URL('../supabase/migrations/20261212070000_transaction_integrity.sql', import.meta.url),
+    'utf8',
+  )
+  const balanceMigration = await readFile(
+    new URL('../supabase/migrations/20261212080000_final_p0_hardening.sql', import.meta.url),
+    'utf8',
+  )
+
+  for (const action of ['edit', 'reverse', 'delete']) {
+    const functionBody = integrityMigration.match(
+      new RegExp(`create function public\\.${action}_transaction[\\s\\S]*?\\n\\$\\$;`),
+    )?.[0]
+    assert.ok(functionBody, `${action} RPC should exist`)
+    assert.match(functionBody, /for update/i, `${action} must lock the transaction row`)
+  }
+
+  const balanceFunction = balanceMigration.match(
+    /create function public\.get_customer_balance[\s\S]*?\n\$\$;/,
+  )?.[0]
+  assert.ok(balanceFunction)
+  assert.match(balanceFunction, /deleted_at is null/)
+  assert.match(balanceFunction, /reversed_at is null/)
 })
 
 test('loads 10000 transactions for 1000 customers through complete pages', async () => {

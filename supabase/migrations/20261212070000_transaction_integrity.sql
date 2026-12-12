@@ -2,6 +2,9 @@ alter table public.transactions
   add column reversed_at timestamptz,
   add column deleted_at timestamptz;
 
+create unique index transactions_user_id_id_key
+  on public.transactions (user_id, id);
+
 alter table public.customer_match_audit
   drop constraint customer_match_audit_match_method_check,
   add constraint customer_match_audit_match_method_check

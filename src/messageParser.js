@@ -3,19 +3,13 @@ import {
   matchCustomer,
   normalizeName,
 } from './contactMatching.js'
-import { isPositiveAmount } from './amounts.js'
+import { formatBalance, isPositiveAmount } from './amounts.js'
+
+export { formatBalance }
 import { isTransactionActive } from './transactionManagement.js'
 
 export function formatRupees(amount) {
   return `₹${amount.toLocaleString('en-IN')}`
-}
-
-export function formatBalance(amount) {
-  const formatted = Math.abs(amount).toLocaleString('en-IN', {
-    minimumFractionDigits: Number.isInteger(Math.abs(amount)) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })
-  return amount < 0 ? `Advance ₹${formatted}` : `₹${formatted}`
 }
 
 export function parseAmount(text) {
@@ -85,7 +79,8 @@ const intentPhrases = {
     'उधार ले ल्यो', 'ले ल्यो', 'उधार ले लिहो', 'ले लिहो',
   ],
   repayment: [
-    'wapas', 'chuka', 'lota', 'paid back', 'repaid', 'returned',
+    'wapas', 'chuka', 'lota', 'paid', 'paid back', 'gave', 'repaid', 'returned',
+    'payment',
     'jama',
     'jama kiya', 'jama karaya', 'jama karwaya', 'jama kar diya',
     'jama hua', 'जमा किए', 'जमा किया', 'जमा कराया', 'जमा करवाया',
