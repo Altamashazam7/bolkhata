@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   applyConversationTransactionAction,
@@ -6,7 +7,9 @@ import {
   getConversationCustomerId,
   getCustomerConversationMessages,
   getCustomerSwitchOptions,
+  getUnassignedMessageFeedback,
 } from '../src/conversationHistory.js'
+import { parseMessage } from '../src/messageParser.js'
 
 const messages = [
   { id: 'one-a', customerId: 'customer-one' },
@@ -215,6 +218,47 @@ test('does not trust stale or mismatched parsed customer ids', () => {
     ),
     null,
   )
+})
+
+test('keeps unresolved commands unassigned and surfaces feedback instead of dropping them', async () => {
+  const customers = [{ id: 'ramesh-id', name: 'Ramesh' }]
+  for (const command of ['Nayan 150 jama', 'सीता ने 100 जमा किया']) {
+    const parsed = parseMessage(
+      command,
+      { 'ramesh-id': 300 },
+      [],
+      customers,
+      'Ramesh',
+      'ramesh-id',
+    )
+    const customerId = getConversationCustomerId(parsed, customers, 'ramesh-id')
+
+    assert.notEqual(parsed.kind, 'confirmation')
+    assert.equal(customerId, null)
+    assert.match(
+      getUnassignedMessageFeedback(parsed, customerId),
+      /No transaction was recorded\./,
+    )
+  }
+
+  const picker = {
+    kind: 'customer-picker',
+    sourceMessageId: 'user-message',
+    customerId: null,
+  }
+  const messages = [
+    { id: 'user-message', customerId: null, role: 'user' },
+    picker,
+  ]
+  assert.equal(getUnassignedMessageFeedback(picker, null), null)
+  assert.deepEqual(
+    getCustomerConversationMessages(messages, 'ramesh-id'),
+    messages,
+  )
+
+  const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  assert.match(appSource, /getUnassignedMessageFeedback\(parsed, customerId\)/)
+  assert.match(appSource, /if \(unassignedFeedback\) showNotice\(unassignedFeedback, 'error'\)/)
 })
 
 test('provides customer-switch options with the current customer marked', () => {

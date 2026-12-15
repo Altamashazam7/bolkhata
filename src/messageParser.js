@@ -136,11 +136,19 @@ function containsKnownCustomerName(text, contacts = []) {
   })
 }
 
+function normalizeMessageTokens(text) {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim()
+}
+
 function getExplicitCustomerText(text) {
   const commandTokens = new Set(
     Object.values(intentPhrases)
       .flat()
-      .flatMap((phrase) => normalizeName(phrase).split(' ')),
+      .flatMap((phrase) => normalizeMessageTokens(phrase).split(' ')),
   )
   const grammarTokens = new Set([
     'ne', 'ka', 'ki', 'ke', 'ko', 'se', 'hai', 'hain', 'tha', 'thi', 'ba',
@@ -148,11 +156,11 @@ function getExplicitCustomerText(text) {
     'আছে',
     'from', 'by', 'to',
   ])
-  return normalizeName(text)
+  return normalizeMessageTokens(text)
     .split(' ')
     .filter(Boolean)
+    .filter((token) => !/^\d+$/u.test(token))
     .filter((token) =>
-      !/^\d+$/u.test(token) &&
       !commandTokens.has(token) &&
       !grammarTokens.has(token))
     .join(' ')

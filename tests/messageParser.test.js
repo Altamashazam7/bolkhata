@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseAmount, parseMessage } from '../src/messageParser.js'
-import { getConversationCustomerId } from '../src/conversationHistory.js'
+import {
+  getConversationCustomerId,
+  getCustomerConversationMessages,
+  getUnassignedMessageFeedback,
+} from '../src/conversationHistory.js'
 
 const ledger = { Ramesh: 300, 'Sharma ji': 1500, 'Geeta didi': 0 }
 
@@ -309,16 +313,49 @@ test('an unmatched explicit name never falls back to the active customer', () =>
   )
 })
 
+test('an unmatched Hindi customer name never falls back to the active customer', () => {
+  const customers = [{ id: 'ramesh-id', name: 'Ramesh' }]
+  const parsed = parseMessage(
+    'सीता ने 100 जमा किया',
+    { 'ramesh-id': 300 },
+    [],
+    customers,
+    'Ramesh',
+    'ramesh-id',
+  )
+
+  assert.notEqual(parsed.kind, 'confirmation')
+  assert.equal(parsed.explicitCustomerMention, true)
+  assert.equal(
+    getConversationCustomerId(parsed, customers, 'ramesh-id'),
+    null,
+  )
+})
+
 test('same-name customer ambiguity requires an explicit customer choice', () => {
-  const parsed = parseMessage('Ramesh 150 jama', {}, [], [
+  const customers = [
     { id: 'ramesh-one', name: 'Ramesh' },
     { id: 'ramesh-two', name: 'Ramesh' },
-  ], 'Ramesh')
+  ]
+  const parsed = parseMessage('Ramesh 150 jama', {}, [], customers, 'Ramesh')
 
   assert.equal(parsed.kind, 'customer-picker')
+  assert.equal(getConversationCustomerId(parsed, customers, 'ramesh-one'), null)
+  assert.equal(getUnassignedMessageFeedback(parsed, null), null)
   assert.deepEqual(
     parsed.customerMatches.map(({ contact }) => contact.id).sort(),
     ['ramesh-one', 'ramesh-two'],
+  )
+  const sourceMessage = { id: 'source', customerId: null, role: 'user' }
+  const pickerMessage = {
+    ...parsed,
+    id: 'picker',
+    customerId: null,
+    sourceMessageId: 'source',
+  }
+  assert.deepEqual(
+    getCustomerConversationMessages([sourceMessage, pickerMessage], 'ramesh-one'),
+    [sourceMessage, pickerMessage],
   )
 })
 

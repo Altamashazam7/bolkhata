@@ -128,6 +128,19 @@ export function getConversationCustomerId(
     : null
 }
 
+export function getUnassignedMessageFeedback(parsedMessage, customerId) {
+  if (!parsedMessage || customerId != null || parsedMessage.kind === 'customer-picker') {
+    return null
+  }
+
+  const response = typeof parsedMessage.text === 'string'
+    ? parsedMessage.text.trim()
+    : ''
+  return response
+    ? `${response} No transaction was recorded.`
+    : 'Could not identify a customer. No transaction was recorded.'
+}
+
 export function getCustomerSwitchOptions(customers, activeCustomerId) {
   return customers.map(({ id, name }) => ({
     id,

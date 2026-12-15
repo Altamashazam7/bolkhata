@@ -9,6 +9,7 @@ import {
   getConversationCustomerId,
   getCustomerConversationMessages,
   getCustomerSwitchOptions,
+  getUnassignedMessageFeedback,
 } from './conversationHistory.js'
 import { createSpeechFriendlyText } from './speechText'
 import { tryStartRecognition } from './voiceInput.js'
@@ -1381,6 +1382,7 @@ function App() {
       showNotice('Could not save customer match details.', 'error')
     })
     const customerId = getConversationCustomerId(parsed, customers, activeCustomerId)
+    const unassignedFeedback = getUnassignedMessageFeedback(parsed, customerId)
     const userMessage = buildUserMessage({
       id: window.crypto.randomUUID(),
       text,
@@ -1412,6 +1414,7 @@ function App() {
       () => saveMessages(conversationMessages, authenticatedUserId),
       'Could not save this message to conversation history.',
     )
+    if (unassignedFeedback) showNotice(unassignedFeedback, 'error')
     speakResponse(parsed)
   }
 
