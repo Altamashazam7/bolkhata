@@ -120,6 +120,18 @@ test('exact customer name wins over a shorter colliding name', () => {
   assert.equal(short.contact.id, 'kiran')
 })
 
+test('duplicate exact customer names remain ambiguous and never choose by ordering', () => {
+  const match = matchCustomer('Ramesh 150 jama', [
+    { id: 'ramesh-one', name: 'Ramesh' },
+    { id: 'ramesh-two', name: 'Ramesh' },
+  ])
+  assert.equal(match.status, 'ambiguous')
+  assert.deepEqual(
+    match.candidates.map(({ contact }) => contact.id).sort(),
+    ['ramesh-one', 'ramesh-two'],
+  )
+})
+
 test('offers a new customer when no customer clears the confidence threshold', () => {
   const match = matchCustomer('Completely unrelated', [{ name: 'Mahfooz' }])
 

@@ -126,6 +126,25 @@
   box-shadow: 0 8px 18px rgb(31 143 94 / 16%);
 }
 
+.collection-breakdown {
+  display: grid;
+  gap: 5px;
+  margin-top: 12px;
+  color: #64746a;
+  font-size: 10px;
+}
+
+.collection-breakdown > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.collection-breakdown strong {
+  color: #34483a;
+  font-weight: 700;
+}
+
 .overview-copy {
   display: flex;
   flex-direction: column;

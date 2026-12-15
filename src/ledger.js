@@ -1,16 +1,21 @@
 import { isPositiveAmount } from './amounts.js'
 
-export function buildLedger(customers, transactions, defaults = {}) {
-  const ledger = { ...defaults }
-  const customerNames = new Set()
+export function buildLedger(customers, transactions) {
+  const ledger = {}
+  const customerIds = new Set()
 
   for (const customer of customers) {
-    customerNames.add(customer.name)
-    ledger[customer.name] = 0
+    if (!customer.id) {
+      throw new Error('Cannot build a ledger without a customer ID.')
+    }
+    customerIds.add(customer.id)
+    ledger[customer.id] = 0
   }
 
   for (const transaction of transactions) {
-    if (!customerNames.has(transaction.contact)) continue
+    if (!transaction.customerId || !customerIds.has(transaction.customerId)) {
+      throw new Error('Cannot build a ledger from a transaction with an unknown customer ID.')
+    }
     if (transaction.deletedAt || transaction.deleted_at ||
       transaction.reversedAt || transaction.reversed_at) continue
     if (!isPositiveAmount(transaction.amount)) {
@@ -24,8 +29,8 @@ export function buildLedger(customers, transactions, defaults = {}) {
         : null
     if (delta === null) throw new Error('Cannot build a ledger from an unsupported transaction type.')
 
-    ledger[transaction.contact] = Math.round(
-      (ledger[transaction.contact] + delta + Number.EPSILON) * 100,
+    ledger[transaction.customerId] = Math.round(
+      (ledger[transaction.customerId] + delta + Number.EPSILON) * 100,
     ) / 100
   }
 

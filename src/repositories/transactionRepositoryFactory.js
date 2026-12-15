@@ -10,7 +10,7 @@ function mapTransaction(row) {
       row.type === 'jama' ? 'repayment' :
         null
 
-  if (!transactionType || !row.customers?.name || !isPositiveAmount(amount)) {
+  if (!row.customer_id || !transactionType || !row.customers?.name || !isPositiveAmount(amount)) {
     throw new Error('Received an invalid transaction record from Supabase.')
   }
 

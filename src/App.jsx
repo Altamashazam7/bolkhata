@@ -19,7 +19,13 @@ import {
   restoreCustomer,
   updateCustomer,
 } from './services/customerService.js'
-import { clearMessages, getMessages, saveMessages, updateMessage } from './services/messageService.js'
+import {
+  clearMessages,
+  getMessages,
+  getUnassignedMessages,
+  saveMessages,
+  updateMessage,
+} from './services/messageService.js'
 import {
   createTransaction,
   deleteTransaction,
@@ -50,17 +56,20 @@ import {
   normalizeIndianMobile,
 } from './validation.js'
 import { resolveCustomerSelection } from './customerSelection.js'
+import {
+  hasDuplicateCustomerName,
+  hasDuplicateCustomerPhone,
+} from './customerValidation.js'
 import { filterCustomers } from './customerSearch.js'
 import {
   applyTransactionMutation,
+  getCollectionBreakdown,
   getOutstandingTotal,
   isTransactionActive,
 } from './transactionManagement.js'
 import { isPositiveAmount } from './amounts.js'
 import { createAccountSyncChannel } from './accountSync.js'
 import './App.css'
-
-const initialLedger = Object.fromEntries(contactDetails.map(({ name }) => [name, 0]))
 
 function getCustomerPresentation(name) {
   return contactDetails.find((contact) => contact.name === name) ?? {
@@ -243,7 +252,22 @@ function IdentityConfirmationCard({ message, onConfirm, onCancel }) {
   )
 }
 
-function CustomerPickerCard({ message, onSelect }) {
+function CustomerPickerCard({ message, customers = [], onSelect }) {
+  const candidates = Array.isArray(message.customerMatches)
+    ? message.customerMatches
+      .filter((candidate) =>
+        candidate?.contact?.id &&
+        customers.some((customer) => customer.id === candidate.contact.id),
+      )
+      .map((candidate) => ({
+        ...candidate,
+        contact: customers.find((customer) => customer.id === candidate.contact.id),
+      }))
+    : []
+  const options = candidates.length
+    ? candidates
+    : customers.map((contact) => ({ contact, confidence: 100 }))
+
   return (
     <div className="confirmation-card">
       <div className="confirmation-heading">
@@ -251,18 +275,22 @@ function CustomerPickerCard({ message, onSelect }) {
         <span>Choose customer</span>
       </div>
       <strong>Which customer did you mean?</strong>
-      <div className="customer-picker">
-        {message.customerMatches.map(({ contact, confidence }) => (
+      {options.length > 0 ? (
+        <div className="customer-picker">
+          {options.map(({ contact, confidence }) => (
           <button
-            key={contact.id ?? contact.name}
+            key={contact.id}
             type="button"
             onClick={() => onSelect(contact)}
           >
             <span>{contact.name}</span>
             <small>{confidence}% match</small>
           </button>
-        ))}
-      </div>
+          ))}
+        </div>
+      ) : (
+        <p role="status">Customer choices are still loading. Please retry after the customer list finishes loading.</p>
+      )}
     </div>
   )
 }
@@ -277,6 +305,7 @@ function MessageBubble({
   onCustomerSelect,
   onCreateCustomer,
   onEditInHistory,
+  availableCustomers,
 }) {
   const isAssistant = message.role === 'assistant'
   const balancePresentation = message.balance
@@ -304,6 +333,7 @@ function MessageBubble({
         ) : message.kind === 'customer-picker' ? (
           <CustomerPickerCard
             message={message}
+            customers={availableCustomers}
             onSelect={(customer) => onCustomerSelect(message.id, customer)}
           />
         ) : (
@@ -408,13 +438,22 @@ function Composer({
   )
 }
 
-function CustomerDialog({ dialog, onClose, onSave, onArchive, ledgerSyncing }) {
+function CustomerDialog({
+  dialog,
+  onClose,
+  onSave,
+  onArchive,
+  ledgerSyncing,
+  existingCustomers = [],
+}) {
   const { mode, customer } = dialog
   const [name, setName] = useState(customer?.name ?? '')
   const [phone, setPhone] = useState(customer?.phone ?? '')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const isArchive = mode === 'archive'
+  const duplicateName = !isArchive &&
+    hasDuplicateCustomerName(name, existingCustomers, customer?.id)
 
   async function submit(event) {
     event.preventDefault()
@@ -519,6 +558,11 @@ function CustomerDialog({ dialog, onClose, onSave, onArchive, ledgerSyncing }) {
                 maxLength={32}
               />
             </label>
+            {duplicateName && (
+              <p className="customer-dialog-warning" role="status">
+                Another customer has this name. You can still add them; choose by customer ID in the customer picker.
+              </p>
+            )}
             {error && <p className="customer-dialog-error" role="alert">{error}</p>}
             <div className="customer-dialog-actions">
               <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
@@ -563,7 +607,14 @@ function TransactionActionConfirmDialog({
         </div>
         <div className="customer-dialog-actions">
           <button type="button" className="customer-secondary" onClick={onCancel}>Cancel</button>
-          <button type="button" className="customer-primary" onClick={onConfirm}>{actionLabel}</button>
+          <button
+            type="button"
+            className="customer-primary"
+            disabled={saving}
+            onClick={onConfirm}
+          >
+            {saving ? 'Saving…' : actionLabel}
+          </button>
         </div>
       </section>
     </div>
@@ -577,6 +628,7 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [pendingAction, setPendingAction] = useState(null)
+  const actionInProgressRef = useRef(false)
 
   function beginEdit(transaction) {
     setEditingId(transaction.id)
@@ -612,7 +664,8 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
   }
 
   async function confirmPendingAction() {
-    if (!pendingAction) return
+    if (!pendingAction || actionInProgressRef.current) return
+    actionInProgressRef.current = true
     const { action, transaction } = pendingAction
     setSaving(true)
     setError('')
@@ -622,6 +675,7 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
     } catch (actionError) {
       setError(actionError.message || 'Could not update this transaction.')
     } finally {
+      actionInProgressRef.current = false
       setSaving(false)
     }
   }
@@ -704,12 +758,12 @@ function App() {
   const [dataLoadError, setDataLoadError] = useState('')
   const [dataReload, setDataReload] = useState(0)
   const [ledgerSyncing, setLedgerSyncing] = useState(false)
-  const [ledger, setLedger] = useState(initialLedger)
+  const [ledger, setLedger] = useState({})
   const [transactions, setTransactions] = useState([])
   const [customers, setCustomers] = useState([])
   const [allCustomers, setAllCustomers] = useState([])
   const [draft, setDraft] = useState('')
-  const [activeContact, setActiveContact] = useState('Ramesh')
+  const [activeCustomerId, setActiveCustomerId] = useState(null)
   const [listening, setListening] = useState(false)
   const [notice, setNotice] = useState(null)
   const [customerDialog, setCustomerDialog] = useState(null)
@@ -764,7 +818,7 @@ function App() {
   }, [messages])
 
   useEffect(() => {
-    setLedger(buildLedger(allCustomers, transactions, initialLedger))
+    setLedger(buildLedger(allCustomers, transactions))
   }, [allCustomers, transactions])
 
   useEffect(() => {
@@ -798,12 +852,12 @@ function App() {
         setAllCustomers([])
         setCustomerSearch('')
         setTransactionHistoryCustomerId(null)
-        setLedger(initialLedger)
+        setLedger({})
         setMessages(initialMessages)
         setMessagesLoading(true)
         setDataOwnerUserId(null)
         setDataLoadError('')
-        setActiveContact('Ramesh')
+        setActiveCustomerId(null)
       }
       setAuthUser(user)
     }
@@ -851,10 +905,10 @@ function App() {
   }, [parserContacts])
 
   const authenticatedUserId = authUser?.id
-  const activeCustomer = customers.find((customer) => customer.name === activeContact)
-  const activeCustomerId = activeCustomer?.id
-  const legacyCustomerId = customers[0]?.id
+  const activeCustomer = customers.find((customer) => customer.id === activeCustomerId) ??
+    null
   const archivedCustomers = allCustomers.filter((customer) => customer.archived)
+  const collectionBreakdown = getCollectionBreakdown(customers, archivedCustomers, ledger)
   const visibleCustomers = filterCustomers(customers, customerSearch)
   const visibleArchivedCustomers = filterCustomers(archivedCustomers, customerSearch)
   const mobileVisibleCustomers = filterCustomers(customers, customerSearch)
@@ -864,13 +918,12 @@ function App() {
   const displayedCustomerDialog = customerDialog?.mode === 'archive'
     ? {
       ...customerDialog,
-      balance: ledger[customerDialog.customer.name] ?? 0,
+      balance: ledger[customerDialog.customer.id] ?? 0,
     }
     : customerDialog
   const visibleMessages = getCustomerConversationMessages(
     messages,
     activeCustomerId,
-    legacyCustomerId,
   )
 
   useEffect(() => {
@@ -925,15 +978,15 @@ function App() {
       .then(async ([storedTransactions, storedCustomers]) => {
         if (!active) return
         const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
-        const storedLedger = buildLedger(storedCustomers, storedTransactions, initialLedger)
+        const storedLedger = buildLedger(storedCustomers, storedTransactions)
         setTransactions(storedTransactions)
         setAllCustomers(storedCustomers)
         setCustomers(activeCustomers)
         setLedger(storedLedger)
-        setActiveContact((current) =>
-          activeCustomers.some((customer) => customer.name === current)
+        setActiveCustomerId((current) =>
+          activeCustomers.some((customer) => customer.id === current)
             ? current
-            : activeCustomers[0]?.name ?? '',
+            : activeCustomers[0]?.id ?? null,
         )
         setDataOwnerUserId(authenticatedUserId)
         setDataLoadError('')
@@ -957,12 +1010,14 @@ function App() {
     if (!customers.length) return
 
     let active = true
-    Promise.all(customers.map((customer, index) =>
-      getMessages(customer.id, index === 0),
-    ))
-      .then((messageGroups) => {
+    Promise.all([
+      Promise.all(customers.map((customer) => getMessages(customer.id))),
+      getUnassignedMessages(),
+    ])
+      .then(([messageGroups, pendingMessages]) => {
         if (!active) return
-        const storedMessages = messageGroups.flat()
+        const storedMessages = [...messageGroups.flat(), ...pendingMessages]
+          .sort((first, second) => first.sequence - second.sequence)
         const initialIds = new Set(initialMessages.map(({ id }) => id))
         const storedIds = new Set(storedMessages.map(({ id }) => id))
         setMessages((current) => [
@@ -1134,10 +1189,9 @@ function App() {
     const trimmedName = name.trim()
     if (!trimmedName) throw new Error('Name is required.')
 
-    const duplicate = allCustomers.some((customer) =>
-      customer.id !== id && normalizeName(customer.name) === normalizeName(trimmedName),
-    )
-    if (duplicate) throw new Error('A customer with this name already exists.')
+    if (hasDuplicateCustomerPhone(phone ?? '', allCustomers, id)) {
+      throw new Error('A customer with this phone number already exists.')
+    }
 
     let savedCustomer
     const previousCustomer = id
@@ -1149,6 +1203,9 @@ function App() {
         : await createCustomer({ name: trimmedName, phone }, authenticatedUserId)
     } catch (error) {
       if (error?.code === '23505' || /duplicate key/i.test(error?.message ?? '')) {
+        if (/phone/i.test(error?.message ?? '') || /customers_user_phone_key/i.test(error?.message ?? '')) {
+          throw new Error('A customer with this phone number already exists.')
+        }
         throw new Error('A customer with this name already exists.')
       }
       console.error('Failed to save customer:', error)
@@ -1169,8 +1226,8 @@ function App() {
     if (!id) {
       setMessagesLoading(true)
       setCustomers((current) => [...current, savedCustomer])
-      setLedger((current) => ({ ...current, [savedCustomer.name]: 0 }))
-      setActiveContact(savedCustomer.name)
+      setLedger((current) => ({ ...current, [savedCustomer.id]: 0 }))
+      setActiveCustomerId(savedCustomer.id)
       announceAccountDataChange()
       return
     }
@@ -1186,36 +1243,49 @@ function App() {
       customer.id === id ? savedCustomer : customer,
     ))
     if (previousName !== savedCustomer.name) {
-      setLedger((current) => {
-        const updated = { ...current, [savedCustomer.name]: current[previousName] ?? 0 }
-        delete updated[previousName]
-        return updated
-      })
       setTransactions((current) => current.map((transaction) =>
-        transaction.contact === previousName
+        transaction.customerId === id
           ? { ...transaction, contact: savedCustomer.name }
           : transaction,
       ))
-      if (activeContact === previousName) setActiveContact(savedCustomer.name)
-      messages
-        .filter((message) =>
-          message.kind === 'confirmation' &&
-          message.status === undefined &&
-          message.contact === previousName,
-        )
-        .forEach((message) => {
-          queueMessageWrite(
-            () => updateMessage({ ...message, contact: savedCustomer.name }, authenticatedUserId),
-            'Could not update the saved conversation.',
+      if (activeCustomerId === id) setActiveCustomerId(id)
+      const renamedMessages = messagesRef.current.map((message) => {
+        let updatedMessage = message
+        if (message.customerId === id) {
+          updatedMessage = {
+            ...updatedMessage,
+            ...(message.contact ? { contact: savedCustomer.name } : {}),
+            ...(message.balance?.customerId === id
+              ? { balance: { ...message.balance, contact: savedCustomer.name } }
+              : {}),
+          }
+        }
+        if (message.todaySummary?.entries) {
+          const entries = message.todaySummary.entries.map((entry) =>
+            entry.customerId === id ? { ...entry, contact: savedCustomer.name } : entry,
           )
-        })
-      setMessages((current) => current.map((message) =>
-        message.kind === 'confirmation' &&
-        message.status === undefined &&
-        message.contact === previousName
-          ? { ...message, contact: savedCustomer.name }
-          : message,
-      ))
+          if (entries.some((entry, index) => entry !== message.todaySummary.entries[index])) {
+            updatedMessage = {
+              ...updatedMessage,
+              todaySummary: { ...message.todaySummary, entries },
+            }
+          }
+        }
+        return updatedMessage
+      })
+      const changedMessages = renamedMessages.filter(
+        (message, index) => message !== messagesRef.current[index],
+      )
+      if (changedMessages.length) {
+        messagesRef.current = renamedMessages
+        setMessages(renamedMessages)
+      }
+      changedMessages.forEach((message) => {
+        queueMessageWrite(
+          () => updateMessage(message, authenticatedUserId),
+          'Could not update the saved conversation.',
+        )
+      })
     }
     announceAccountDataChange()
   }
@@ -1238,8 +1308,8 @@ function App() {
     setCustomers(remainingCustomers)
     setCustomerMenuId(null)
     setTransactionHistoryCustomerId(null)
-    if (activeContact === customer.name) {
-      setActiveContact(remainingCustomers[0]?.name ?? '')
+    if (activeCustomerId === customer.id) {
+      setActiveCustomerId(remainingCustomers[0]?.id ?? null)
     }
     announceAccountDataChange()
   }
@@ -1262,7 +1332,7 @@ function App() {
       entry.id === customer.id ? customerWithAliases : entry,
     ))
     setCustomers((current) => [...current, customerWithAliases])
-    setActiveContact(customerWithAliases.name)
+    setActiveCustomerId(customerWithAliases.id)
     announceAccountDataChange()
   }
 
@@ -1273,7 +1343,14 @@ function App() {
     }
     clearNotice()
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
-    const parsed = parseMessage(text, ledger, transactions, parserContactsRef.current, activeContact)
+    const parsed = parseMessage(
+      text,
+      ledger,
+      transactions,
+      parserContactsRef.current,
+      activeCustomer?.name ?? '',
+      activeCustomerId,
+    )
     const matchAudit = parsed.matchAudit
     const matchedCustomerId = getAuditCustomerId(matchAudit)
     void recordCustomerMatch({
@@ -1289,20 +1366,34 @@ function App() {
       console.error('Failed to record customer match:', error)
       showNotice('Could not save customer match details.', 'error')
     })
-    const customerId = getConversationCustomerId(parsed, activeContact, customers)
+    const customerId = getConversationCustomerId(parsed, customers, activeCustomerId)
+    const userMessage = buildUserMessage({
+      id: window.crypto.randomUUID(),
+      text,
+      time,
+      customerId,
+    })
     const conversationMessages = [
-      buildUserMessage({ id: window.crypto.randomUUID(), text, time, customerId }),
       {
         id: window.crypto.randomUUID(),
         role: 'assistant',
         time,
         customerId,
+        sourceMessageId: userMessage.id,
         ...parsed,
         kind: parsed.kind,
       },
     ]
-    if (parsed.contact) setActiveContact(parsed.contact)
-    setMessages((current) => [...current, ...conversationMessages])
+    conversationMessages.unshift(userMessage)
+    if (customerId) {
+      const selectedCustomer = customers.find((customer) => customer.id === customerId)
+      setActiveCustomerId(customerId)
+    }
+    setMessages((current) => {
+      const updatedMessages = [...current, ...conversationMessages]
+      messagesRef.current = updatedMessages
+      return updatedMessages
+    })
     queueMessageWrite(
       () => saveMessages(conversationMessages, authenticatedUserId),
       'Could not save this message to conversation history.',
@@ -1328,46 +1419,76 @@ function App() {
   }
 
   async function confirmCustomerIdentity(id, selectedCustomer) {
-    const identityMessage = messages.find((message) => message.id === id)
+    const identityMessage = messagesRef.current.find((message) => message.id === id)
     if (!identityMessage || identityMessage.status !== undefined) return
 
     const customer = selectedCustomer
       ? resolveCustomerSelection(identityMessage, selectedCustomer, allCustomers)
-      : allCustomers.find((entry) => entry.id === identityMessage.customerId) ??
-        allCustomers.find((entry) => entry.name === identityMessage.contact)
+      : allCustomers.find((entry) => entry.id === identityMessage.customerId) ?? null
     const alias = identityMessage.matchedText?.trim() ||
-      (typeof selectedCustomer === 'object' ? selectedCustomer.name?.trim() : '') ||
+      (selectedCustomer && typeof selectedCustomer === 'object'
+        ? selectedCustomer.name?.trim()
+        : '') ||
       identityMessage.contact?.trim() ||
       identityMessage.originalInput?.trim()
-    if (!customer || !alias) {
-      showNotice('Could not confirm this customer. Please try again.', 'error')
+    if (!customer) {
+      const recoverableMessage = {
+        ...identityMessage,
+        kind: 'customer-picker',
+        customerId: null,
+        customerMatches: customers.map((contact) => ({ contact, confidence: 100 })),
+      }
+      messagesRef.current = messagesRef.current.map((message) =>
+        message.id === id ? recoverableMessage : message,
+      )
+      setMessages(messagesRef.current)
+      queueMessageWrite(
+        () => updateMessage(recoverableMessage, authenticatedUserId),
+        'Could not save the customer recovery prompt.',
+      )
+      showNotice('Choose a customer to continue. No transaction was recorded.', 'warning')
       return
     }
+    const confirmedAlias = alias || customer.name
 
-    try {
-      if (selectedCustomer) {
+    let identityWarning = ''
+    if (selectedCustomer) {
+      try {
         await recordCustomerMatch({
           originalInput: identityMessage.originalInput ?? '',
           matchedCustomerId: customer.id,
           confidence: 100,
           matchMethod: 'user_selection',
         }, authenticatedUserId)
+      } catch (error) {
+        console.error('Failed to record selected customer match:', error)
+        identityWarning = 'Customer selected, but match history could not be saved.'
       }
-      const savedAlias = await confirmCustomerAlias({
-        customerId: customer.id,
-        alias,
-        sourceLanguage: detectSourceLanguage(identityMessage.originalInput ?? alias),
-      }, authenticatedUserId)
-      updateCustomersWithAlias(savedAlias)
-    } catch (error) {
-      console.error('Failed to learn customer alias:', error)
-      showNotice('Could not remember this customer spelling. Please try again.', 'error')
-      return
+    }
+
+    const conflictsWithCustomerName = allCustomers.some((entry) =>
+      entry.id !== customer.id && normalizeName(entry.name) === normalizeName(confirmedAlias),
+    )
+    if (!conflictsWithCustomerName) {
+      try {
+        const savedAlias = await confirmCustomerAlias({
+          customerId: customer.id,
+          alias: confirmedAlias,
+          sourceLanguage: detectSourceLanguage(identityMessage.originalInput ?? confirmedAlias),
+        }, authenticatedUserId)
+        updateCustomersWithAlias(savedAlias)
+      } catch (error) {
+        console.error('Failed to learn customer alias:', error)
+        identityWarning ||= 'Customer selected, but the spelling could not be remembered.'
+      }
     }
 
     clearNotice()
     let resolvedMessage
-    if (identityMessage.amount !== null && identityMessage.transactionType !== 'unknown') {
+    if (
+      isPositiveAmount(identityMessage.amount) &&
+      ['loan', 'repayment'].includes(identityMessage.transactionType)
+    ) {
       resolvedMessage = {
         ...identityMessage,
         kind: 'confirmation',
@@ -1377,14 +1498,14 @@ function App() {
         status: undefined,
       }
     } else if (identityMessage.transactionType === 'unknown') {
-      const balance = ledger[customer.name] ?? 0
+      const balance = ledger[customer.id] ?? 0
       resolvedMessage = {
         ...identityMessage,
         kind: 'reply',
         text: `${customer.name} ka ${formatBalance(balance)}${balance < 0 ? ' hai.' : ' baaki hai.'}`,
         customerId: customer.id,
         contact: customer.name,
-        balance: { contact: customer.name, amount: balance },
+        balance: { customerId: customer.id, contact: customer.name, amount: balance },
       }
     } else {
       resolvedMessage = {
@@ -1396,14 +1517,24 @@ function App() {
       }
     }
 
-    setMessages((current) => current.map((message) =>
-      message.id === id ? resolvedMessage : message,
-    ))
-    queueMessageWrite(
-      () => updateMessage(resolvedMessage, authenticatedUserId),
-      'Could not save the customer confirmation.',
+    const updatedMessages = messagesRef.current.map((message) =>
+      message.id === id
+        ? resolvedMessage
+        : message.id === identityMessage.sourceMessageId
+          ? { ...message, customerId: customer.id }
+          : message,
     )
-    setActiveContact(customer.name)
+    messagesRef.current = updatedMessages
+    setMessages(updatedMessages)
+    const userMessage = updatedMessages.find(
+      (message) => message.id === identityMessage.sourceMessageId,
+    )
+    queueMessageWrite(async () => {
+      await updateMessage(resolvedMessage, authenticatedUserId)
+      if (userMessage) await updateMessage(userMessage, authenticatedUserId)
+    }, 'Could not save the customer confirmation.')
+    setActiveCustomerId(customer.id)
+    if (identityWarning) showNotice(identityWarning, 'warning')
   }
 
   function cancelCustomerIdentity(id) {
@@ -1440,7 +1571,26 @@ function App() {
     const customer = allCustomers.find((entry) => entry.id === transaction.customerId)
     if (!customer) {
       resolvedTransactions.current.delete(id)
-      showNotice('Could not identify the customer for this transaction.', 'error')
+      const availableCandidates = customers.map((contact) => ({
+        contact,
+        confidence: 100,
+      }))
+      const recoverableMessage = {
+        ...transaction,
+        kind: 'customer-picker',
+        customerId: null,
+        customerMatches: availableCandidates,
+        originalInput: transaction.originalInput ?? transaction.text ?? '',
+      }
+      messagesRef.current = messagesRef.current.map((message) =>
+        message.id === id ? recoverableMessage : message,
+      )
+      setMessages(messagesRef.current)
+      queueMessageWrite(
+        () => updateMessage(recoverableMessage, authenticatedUserId),
+        'Could not save the customer recovery prompt.',
+      )
+      showNotice('Customer details changed. Choose the customer again to continue.', 'warning')
       return
     }
 
@@ -1520,7 +1670,7 @@ function App() {
       id: transactionMessage.transactionId,
       action: 'delete',
     })
-    const nextLedger = buildLedger(allCustomers, nextTransactions, initialLedger)
+    const nextLedger = buildLedger(allCustomers, nextTransactions)
     const conversationUpdated = await updateTransactionMessages(
       transactionMessage.transactionId,
       'undo',
@@ -1566,7 +1716,7 @@ function App() {
       action,
       changes,
     })
-    const nextLedger = buildLedger(allCustomers, nextTransactions, initialLedger)
+    const nextLedger = buildLedger(allCustomers, nextTransactions)
     const conversationUpdated = await updateTransactionMessages(
       transaction.id,
       action,
@@ -1624,8 +1774,8 @@ function App() {
       'Could not clear the saved conversation.',
     )
     setMessages(initialMessages)
+    messagesRef.current = initialMessages
     setDraft('')
-    setActiveContact('Ramesh')
     setListening(false)
     clearNotice()
   }
@@ -1637,7 +1787,7 @@ function App() {
     try {
       await pdfExporter({
         customerName: activeCustomer.name,
-        currentBalance: ledger[activeCustomer.name] ?? 0,
+        currentBalance: ledger[activeCustomer.id] ?? 0,
         transactions: transactions.filter(
           (transaction) => transaction.customerId === activeCustomer.id,
         ),
@@ -1722,14 +1872,17 @@ function App() {
     }
   }
 
-  const activePresentation = getCustomerPresentation(activeContact)
-  const activeBalancePresentation = getBalancePresentation(ledger[activeContact] ?? 0)
+  const activePresentation = getCustomerPresentation(activeCustomer?.name ?? '')
+  const activeBalancePresentation = getBalancePresentation(
+    activeCustomer ? ledger[activeCustomer.id] ?? 0 : 0,
+  )
   const reminderUrl = activeCustomer?.phone?.trim() && !ledgerSyncing
     ? createWhatsAppReminderUrl(
       activeCustomer.phone,
       activeCustomer.name,
-      ledger[activeCustomer.name] ?? 0,
+      ledger[activeCustomer.id] ?? 0,
       shopProfile,
+      activeCustomer.id,
     )
     : null
 
@@ -1816,6 +1969,11 @@ function App() {
             <strong aria-live="polite">
               {ledgerSyncing ? 'Updating…' : formatRupees(getOutstandingTotal(allCustomers, ledger))}
             </strong>
+            <div className="collection-breakdown" aria-label="Collection breakdown">
+              <span>Active dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.activeDues)}</strong></span>
+              <span>Archived dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.archivedDues)}</strong></span>
+              <span>Advances <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.advanceTotal)}</strong></span>
+            </div>
             <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
           </div>
           <div className="overview-icon"><Icon name="book" size={21} /></div>
@@ -1851,14 +2009,14 @@ function App() {
         <nav className="contact-list" aria-label="Chats">
           {visibleCustomers.map((customer) => {
             const presentation = getCustomerPresentation(customer.name)
-            const balancePresentation = getBalancePresentation(ledger[customer.name] ?? 0)
+            const balancePresentation = getBalancePresentation(ledger[customer.id] ?? 0)
             return (
               <div className="customer-entry" key={customer.id}>
                 <button
                   type="button"
-                  className={`contact-item ${activeContact === customer.name ? 'contact-active' : ''}`}
+                  className={`contact-item ${activeCustomerId === customer.id ? 'contact-active' : ''}`}
                   onClick={() => {
-                    setActiveContact(customer.name)
+                    setActiveCustomerId(customer.id)
                     setCustomerMenuId(null)
                   }}
                 >
@@ -1907,7 +2065,7 @@ function App() {
                         setCustomerDialog({
                           mode: 'archive',
                           customer,
-                          balance: ledger[customer.name] ?? 0,
+                          balance: ledger[customer.id] ?? 0,
                         })
                       }}
                     >
@@ -1928,7 +2086,7 @@ function App() {
           <section className="archived-customers">
             <strong>Archived Customers</strong>
             {visibleArchivedCustomers.map((customer) => {
-              const balance = ledger[customer.name] ?? 0
+              const balance = ledger[customer.id] ?? 0
               const balancePresentation = getBalancePresentation(balance)
               return (
                 <div key={customer.id}>
@@ -1967,7 +2125,7 @@ function App() {
           <div className="mobile-brand"><div className="brand-mark"><Icon name="book" size={18} /></div>bol<span>khata</span></div>
           <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
-            <strong>{activeContact || 'No customers yet'}</strong>
+            <strong>{activeCustomer?.name ?? 'No customers yet'}</strong>
             <span className={`chat-header-balance balance-${activeBalancePresentation.tone}`}>
               {ledgerSyncing ? 'Updating…' : activeBalancePresentation.label}
             </span>
@@ -2047,7 +2205,7 @@ function App() {
                     type="button"
                     aria-current={customer.isActive ? 'page' : undefined}
                     onClick={() => {
-                      setActiveContact(customer.name)
+                      setActiveCustomerId(customer.id)
                       setMobileCustomerMenuOpen(false)
                     }}
                   >
@@ -2121,7 +2279,7 @@ function App() {
                     setCustomerDialog({
                       mode: 'archive',
                       customer: activeCustomer,
-                      balance: ledger[activeCustomer.name] ?? 0,
+                      balance: ledger[activeCustomer.id] ?? 0,
                     })
                   }}
                 >
@@ -2200,6 +2358,7 @@ function App() {
               <MessageBubble
                 key={message.id}
                 message={message}
+                availableCustomers={customers}
                 onConfirm={confirmEntry}
                 onCancel={cancelEntry}
                 onUndo={undoEntry}
@@ -2242,6 +2401,7 @@ function App() {
           onSave={saveCustomer}
           onArchive={archiveSelectedCustomer}
           ledgerSyncing={ledgerSyncing}
+          existingCustomers={allCustomers}
         />
       )}
       {transactionHistoryCustomer && (
@@ -2250,7 +2410,7 @@ function App() {
           transactions={transactions.filter(
             (transaction) => transaction.customerId === transactionHistoryCustomer.id,
           )}
-          ledgerBalance={ledger[transactionHistoryCustomer.name] ?? 0}
+          ledgerBalance={ledger[transactionHistoryCustomer.id] ?? 0}
           onClose={() => setTransactionHistoryCustomerId(null)}
           onAction={handleTransactionAction}
         />

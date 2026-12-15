@@ -22,7 +22,24 @@ export function applyTransactionMutation(transactions, mutation) {
 
 export function getOutstandingTotal(customers, ledger) {
   return customers.reduce((total, customer) => {
-    const balance = Number(ledger[customer.name] ?? 0)
+    const balance = Number(ledger[customer.id] ?? 0)
     return total + (balance > 0 ? balance : 0)
   }, 0)
+}
+
+export function getCollectionBreakdown(activeCustomers, archivedCustomers, ledger) {
+  const sumPositiveBalances = (customers) => customers.reduce((total, customer) => {
+    const balance = Number(ledger[customer.id] ?? 0)
+    return total + (balance > 0 ? balance : 0)
+  }, 0)
+  const advanceTotal = [...activeCustomers, ...archivedCustomers].reduce((total, customer) => {
+    const balance = Number(ledger[customer.id] ?? 0)
+    return total + (balance < 0 ? Math.abs(balance) : 0)
+  }, 0)
+
+  return {
+    activeDues: sumPositiveBalances(activeCustomers),
+    archivedDues: sumPositiveBalances(archivedCustomers),
+    advanceTotal,
+  }
 }

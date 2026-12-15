@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseAmount, parseMessage } from '../src/messageParser.js'
+import { getConversationCustomerId } from '../src/conversationHistory.js'
 
 const ledger = { Ramesh: 300, 'Sharma ji': 1500, 'Geeta didi': 0 }
 
@@ -145,6 +146,29 @@ test('parses natural shopkeeper loan phrases and Indian comma grouping', () => {
 })
 
 test('uses the active customer for shorthand entries without a name', () => {
+  const activeCustomer = { id: 'kiran-store-id', name: 'Kiran Store' }
+  const activeEntry = parseMessage(
+    '200 udhaar',
+    ledger,
+    [],
+    [{ id: 'ramesh-id', name: 'Ramesh' }, activeCustomer],
+    activeCustomer.name,
+    activeCustomer.id,
+  )
+  assert.equal(activeEntry.customerId, activeCustomer.id)
+  assert.equal(
+    getConversationCustomerId(
+      activeEntry,
+      activeCustomer.name,
+      [
+        { id: 'kiran-store-first', name: 'Kiran Store' },
+        activeCustomer,
+      ],
+      activeCustomer.id,
+    ),
+    activeCustomer.id,
+  )
+
   assert.deepEqual(
     parseMessage('200 udhaar', ledger, [], [{ name: 'Ramesh' }, { name: 'Kiran Store' }], 'Kiran Store'),
     {
@@ -194,6 +218,40 @@ test('parses real shopkeeper shorthand without ne-liye grammar', () => {
   assert.deepEqual(
     parseMessage('Ramesh 50 jama', shorthandLedger, [], customers),
     { kind: 'confirmation', contact: 'Ramesh', amount: 50, transactionType: 'repayment' },
+  )
+})
+
+test('a named customer always overrides the active chat customer', () => {
+  const customers = [
+    { id: 'ramesh-id', name: 'Ramesh' },
+    { id: 'sita-id', name: 'Sita' },
+  ]
+  const parsed = parseMessage(
+    'Sita 150 jama',
+    { Ramesh: 300, Sita: 0 },
+    [],
+    customers,
+    'Ramesh',
+  )
+
+  assert.equal(parsed.kind, 'confirmation')
+  assert.equal(parsed.contact, 'Sita')
+  assert.equal(
+    getConversationCustomerId(parsed, 'Ramesh', customers, 'ramesh-id'),
+    'sita-id',
+  )
+})
+
+test('same-name customer ambiguity requires an explicit customer choice', () => {
+  const parsed = parseMessage('Ramesh 150 jama', {}, [], [
+    { id: 'ramesh-one', name: 'Ramesh' },
+    { id: 'ramesh-two', name: 'Ramesh' },
+  ], 'Ramesh')
+
+  assert.equal(parsed.kind, 'customer-picker')
+  assert.deepEqual(
+    parsed.customerMatches.map(({ contact }) => contact.id).sort(),
+    ['ramesh-one', 'ramesh-two'],
   )
 })
 

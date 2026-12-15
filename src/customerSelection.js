@@ -1,31 +1,22 @@
-export function resolveCustomerSelection(message, selectedCustomer, customers) {
+export function resolveCustomerSelection(message, selectedCustomer, customers = []) {
+  const availableCustomers = Array.isArray(customers) ? customers : []
   const selectedId = typeof selectedCustomer === 'string'
     ? selectedCustomer
     : selectedCustomer?.id
-  const selectedName = typeof selectedCustomer === 'string'
-    ? null
-    : selectedCustomer?.name
-
-  const candidateIds = new Set(
-    (message?.customerMatches ?? [])
-      .map(({ contact }) => contact?.id)
-      .filter(Boolean),
-  )
-  const candidateNames = new Set(
-    (message?.customerMatches ?? [])
-      .map(({ contact }) => contact?.name)
-      .filter(Boolean),
-  )
 
   if (selectedId) {
-    const selectedCustomer = customers.find((customer) => customer.id === selectedId)
-    if (selectedCustomer) return selectedCustomer
-    if (candidateIds.size > 0 && !candidateIds.has(selectedId)) return null
+    const matchedCustomer = availableCustomers.find((customer) => customer?.id === selectedId)
+    if (matchedCustomer) {
+      const candidates = Array.isArray(message?.customerMatches)
+        ? message.customerMatches
+        : []
+      if (candidates.length > 0 &&
+        !candidates.some((candidate) => candidate?.contact?.id === matchedCustomer.id)) {
+        return null
+      }
+      return matchedCustomer
+    }
     return null
   }
-
-  if (!selectedName || (candidateNames.size > 0 && !candidateNames.has(selectedName))) {
-    return null
-  }
-  return customers.find((customer) => customer.name === selectedName) ?? null
+  return null
 }

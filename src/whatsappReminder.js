@@ -1,6 +1,6 @@
 import { formatRupees } from './messageParser.js'
 
-export function createWhatsAppReminderUrl(phone, customerName, balance, shopProfile) {
+export function createWhatsAppReminderUrl(phone, customerName, balance, shopProfile, customerId) {
   if (typeof balance !== 'number' || !Number.isFinite(balance) || balance <= 0) return null
   if (typeof phone !== 'string') return null
 

@@ -120,10 +120,26 @@ function matchesIntent(text, intent) {
   )
 }
 
-function addMatchAudit(result, match, originalInput) {
+function containsKnownCustomerName(text, contacts = []) {
+  const textTokens = normalizeName(text).split(' ').filter(Boolean)
+  const customerNames = contacts.flatMap((contact) => [
+    contact.name,
+    ...(contact.aliases ?? []).map((alias) =>
+      typeof alias === 'string' ? alias : alias?.alias,
+    ),
+  ])
+  return customerNames.some((name) => {
+    const nameTokens = normalizeName(name ?? '').split(' ').filter(Boolean)
+    return nameTokens.length > 0 && textTokens.some((_, start) =>
+      nameTokens.every((token, offset) => textTokens[start + offset] === token),
+    )
+  })
+}
+
+function addMatchAudit(result, match, originalInput, matchedCustomerId = match.contact?.id ?? null) {
   const audit = {
     originalInput,
-    matchedCustomerId: match.contact?.id ?? null,
+    matchedCustomerId,
     confidence: match.confidence ?? 0,
     matchMethod: match.matchMethod ?? 'not_found',
     matchedText: match.matchedText ?? '',
@@ -135,7 +151,7 @@ function addMatchAudit(result, match, originalInput) {
   return result
 }
 
-export function parseMessage(text, ledger, transactions, contacts, activeContact) {
+export function parseMessage(text, ledger, transactions, contacts, activeContact, activeCustomerId) {
   const normalized = text.toLocaleLowerCase()
   const normalizedCommand = normalizeName(text)
   const isDailySummary =
@@ -171,9 +187,26 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
 
   const isBalanceQuestion =
     matchesIntent(normalizedCommand, 'balance') && parseAmount(text) === null
+  const amount = parseAmount(text)
+  const isLending = matchesIntent(normalizedCommand, 'loan')
+  const isRepayment = matchesIntent(normalizedCommand, 'repayment')
+  const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
   const customerMatch = matchCustomer(text, contacts)
+  const hasActiveTransactionShorthand =
+    Boolean(activeContact) &&
+    amount !== null &&
+    transactionType !== 'unknown' &&
+    !containsKnownCustomerName(text, contacts) &&
+    !['matched', 'identity-confirmation'].includes(customerMatch.status) &&
+    !(
+      customerMatch.status === 'ambiguous' &&
+      ['exact_normalized', 'learned_alias', 'phone', 'transliteration'].includes(
+        customerMatch.matchMethod,
+      )
+    )
   if (
     customerMatch.status === 'ambiguous' &&
+    !hasActiveTransactionShorthand &&
     !(isBalanceQuestion && customerMatch.confidence < CUSTOMER_CONFIRMATION_CONFIDENCE)
   ) {
     const names = customerMatch.candidates.map(({ contact }) => contact.name).join(' or ')
@@ -185,16 +218,6 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
       matchedText: customerMatch.matchedText,
     }, customerMatch, text)
   }
-
-  const amount = parseAmount(text)
-  const isLending = matchesIntent(normalizedCommand, 'loan')
-  const isRepayment = matchesIntent(normalizedCommand, 'repayment')
-  const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
-  const hasActiveTransactionShorthand =
-    Boolean(activeContact) &&
-    amount !== null &&
-    transactionType !== 'unknown' &&
-    (customerMatch.status === 'not-found' || customerMatch.status === 'create-suggested')
 
   if (customerMatch.status === 'identity-confirmation') {
     return addMatchAudit({
@@ -236,10 +259,15 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   }
 
   if (isBalanceQuestion) {
+    const customerId = customerMatch.status === 'matched'
+      ? customerMatch.contact.id
+      : activeCustomerId
+    const balance = customerId ? ledger[customerId] ?? 0 : 0
     return {
       kind: 'reply',
-      text: `${contact} ka ${formatBalance(ledger[contact])}${ledger[contact] < 0 ? ' hai.' : ' baaki hai.'}`,
-      balance: { contact, amount: ledger[contact] },
+      text: `${contact} ka ${formatBalance(balance)}${balance < 0 ? ' hai.' : ' baaki hai.'}`,
+      customerId,
+      balance: { customerId, contact, amount: balance },
     }
   }
 
@@ -262,5 +290,5 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
     contact,
     amount,
     transactionType,
-  }, customerMatch, text)
+  }, customerMatch, text, hasActiveTransactionShorthand ? activeCustomerId : undefined)
 }

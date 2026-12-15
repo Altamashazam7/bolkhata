@@ -52,6 +52,20 @@ test('history reverse and delete actions use an in-app confirmation modal', () =
   const historyEnd = appSource.indexOf('function App()', historyStart)
   const historySource = appSource.slice(historyStart, historyEnd)
   assert.doesNotMatch(historySource, /window\.confirm/)
+  assert.match(historySource, /actionInProgressRef\.current\) return/)
+  assert.match(historySource, /await onAction\(action, transaction\)[\s\S]*?setPendingAction\(null\)/)
+  assert.match(historySource, /actionInProgressRef\.current = false/)
+})
+
+test('customer selection has a hydrated-candidate fallback and never blocks on alias writes', () => {
+  assert.match(appSource, /Array\.isArray\(message\.customerMatches\)/)
+  assert.match(appSource, /customers\.map\(\(contact\) => \(\{ contact, confidence: 100 \}\)\)/)
+  const identityStart = appSource.indexOf('async function confirmCustomerIdentity')
+  const identityEnd = appSource.indexOf('\n  function cancelCustomerIdentity', identityStart)
+  const identitySource = appSource.slice(identityStart, identityEnd)
+  assert.match(identitySource, /Customer selected, but the spelling could not be remembered/)
+  assert.match(identitySource, /kind: 'confirmation'/)
+  assert.doesNotMatch(identitySource, /Failed to learn customer alias:[\s\S]{0,160}return/)
 })
 
 test('active chat header shows owed, advance, or settled balance', () => {

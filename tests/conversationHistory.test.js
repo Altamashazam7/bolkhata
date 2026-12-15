@@ -22,10 +22,10 @@ test('returns only messages assigned to the selected customer', () => {
   )
 })
 
-test('keeps unassigned legacy history in only the default customer timeline', () => {
+test('does not assign unassigned legacy history to a customer timeline', () => {
   assert.deepEqual(
     getCustomerConversationMessages(messages, 'customer-one', 'customer-one'),
-    [messages[0], messages[1], messages[3]],
+    [messages[0], messages[1]],
   )
   assert.deepEqual(
     getCustomerConversationMessages(messages, 'customer-two', 'customer-one'),
@@ -119,7 +119,7 @@ test('recalculates balance and all-outstanding chat cards after mutations', () =
     {
       id: 'balance-message',
       kind: 'reply',
-      balance: { contact: 'Ramesh', amount: 100 },
+      balance: { customerId: 'ramesh-id', contact: 'Ramesh', amount: 100 },
     },
     {
       id: 'outstanding-message',
@@ -133,8 +133,8 @@ test('recalculates balance and all-outstanding chat cards after mutations', () =
     'edit',
     { amount: 175, transactionType: 'repayment' },
     {
-      ledger: { Ramesh: -75, Rahul: 100 },
-      customers: [{ name: 'Ramesh' }, { name: 'Rahul' }],
+      ledger: { 'ramesh-id': -75, 'rahul-id': 100 },
+      customers: [{ id: 'ramesh-id', name: 'Ramesh' }, { id: 'rahul-id', name: 'Rahul' }],
     },
   )
 
@@ -149,19 +149,71 @@ test('assigns a parsed customer or balance-query contact to its conversation', (
   ]
 
   assert.equal(
-    getConversationCustomerId({ contact: 'Rahul' }, 'Ramesh', customers),
+    getConversationCustomerId({ customerId: 'customer-two' }, customers, 'customer-one'),
     'customer-two',
   )
   assert.equal(
-    getConversationCustomerId({ balance: { contact: 'Rahul' } }, 'Ramesh', customers),
+    getConversationCustomerId({ balance: { customerId: 'customer-two' }, customerId: 'customer-two' }, customers, 'customer-one'),
     'customer-two',
+  )
+})
+
+test('uses parsed customer ID instead of the active chat customer', () => {
+  const customers = [
+    { id: 'ramesh-id', name: 'Ramesh' },
+    { id: 'sita-id', name: 'Sita' },
+  ]
+  assert.equal(
+    getConversationCustomerId({
+      customerId: 'sita-id',
+      matchAudit: { matchedCustomerId: 'sita-id' },
+    }, customers, 'ramesh-id'),
+    'sita-id',
+  )
+  assert.equal(
+    getConversationCustomerId({}, customers, 'sita-id'),
+    'sita-id',
   )
 })
 
 test('uses the active customer when a message does not identify one', () => {
   assert.equal(
-    getConversationCustomerId({}, 'Ramesh', [{ id: 'customer-one', name: 'Ramesh' }]),
+    getConversationCustomerId({}, [{ id: 'customer-one', name: 'Ramesh' }], 'customer-one'),
     'customer-one',
+  )
+  assert.equal(
+    getConversationCustomerId(
+      { contact: 'Ramesh' },
+      [
+        { id: 'ramesh-one', name: 'Ramesh' },
+        { id: 'ramesh-two', name: 'Ramesh' },
+      ],
+      'ramesh-two',
+    ),
+    null,
+  )
+})
+
+test('does not trust stale or mismatched parsed customer ids', () => {
+  const customers = [
+    { id: 'ramesh-id', name: 'Ramesh' },
+    { id: 'sita-id', name: 'Sita' },
+  ]
+  assert.equal(
+    getConversationCustomerId(
+      { customerId: 'stale-id', customerMatches: [] },
+      customers,
+      'ramesh-id',
+    ),
+    null,
+  )
+  assert.equal(
+    getConversationCustomerId(
+      { customerId: 'stale-id' },
+      customers,
+      'ramesh-id',
+    ),
+    null,
   )
 })
 

@@ -358,9 +358,19 @@ export function matchCustomer(text, contacts = contactDetails) {
       confidence === 100,
   )
   if (exactMatches.length > 0) {
-    const longestExact = [...exactMatches].sort((left, right) =>
-      (right.matchedText?.length ?? 0) - (left.matchedText?.length ?? 0),
-    )[0]
+    const longestLength = Math.max(...exactMatches.map(({ matchedText }) => matchedText?.length ?? 0))
+    const longestCandidates = exactMatches.filter(
+      ({ matchedText }) => (matchedText?.length ?? 0) === longestLength,
+    )
+    if (longestCandidates.length > 1) {
+      return {
+        status: 'ambiguous',
+        confidence: 100,
+        matchMethod: longestCandidates[0].matchMethod,
+        candidates: longestCandidates,
+      }
+    }
+    const longestExact = longestCandidates[0]
     return {
       status: 'matched',
       contact: longestExact.contact,

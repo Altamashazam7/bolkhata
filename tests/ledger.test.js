@@ -3,26 +3,25 @@ import test from 'node:test'
 import { buildLedger } from '../src/ledger.js'
 
 test('builds customer balances from the already-loaded transaction list', () => {
-  const customers = [{ name: 'Ramesh' }, { name: 'Rahul' }]
+  const customers = [{ id: 'Ramesh', name: 'Ramesh' }, { id: 'Rahul', name: 'Rahul' }]
   const transactions = [
-    { contact: 'Ramesh', transactionType: 'loan', amount: 100.5 },
-    { contact: 'Ramesh', transactionType: 'repayment', amount: 20.25 },
-    { contact: 'Archived', transactionType: 'loan', amount: 500 },
+    { customerId: 'Ramesh', transactionType: 'loan', amount: 100.5 },
+    { customerId: 'Ramesh', transactionType: 'repayment', amount: 20.25 },
+    { customerId: 'Archived', transactionType: 'loan', amount: 500 },
   ]
 
-  assert.deepEqual(buildLedger(customers, transactions, { Demo: 0 }), {
-    Demo: 0,
-    Ramesh: 80.25,
-    Rahul: 0,
-  })
+  assert.throws(
+    () => buildLedger(customers, transactions),
+    /unknown customer ID/,
+  )
 })
 
 test('rounds accumulated balances to paise precision', () => {
   const ledger = buildLedger(
-    [{ name: 'Ramesh' }],
+    [{ id: 'Ramesh', name: 'Ramesh' }],
     [
-      { contact: 'Ramesh', transactionType: 'loan', amount: 0.1 },
-      { contact: 'Ramesh', transactionType: 'loan', amount: 0.2 },
+      { customerId: 'Ramesh', transactionType: 'loan', amount: 0.1 },
+      { customerId: 'Ramesh', transactionType: 'loan', amount: 0.2 },
     ],
   )
 
@@ -32,12 +31,12 @@ test('rounds accumulated balances to paise precision', () => {
 test('includes archived customer debt in the ledger and totals', () => {
   const ledger = buildLedger(
     [
-      { name: 'Ramesh', archived: false },
-      { name: 'Rahul', archived: true },
+      { id: 'Ramesh', name: 'Ramesh', archived: false },
+      { id: 'Rahul', name: 'Rahul', archived: true },
     ],
     [
-      { contact: 'Ramesh', transactionType: 'loan', amount: 50 },
-      { contact: 'Rahul', transactionType: 'loan', amount: 75 },
+      { customerId: 'Ramesh', transactionType: 'loan', amount: 50 },
+      { customerId: 'Rahul', transactionType: 'loan', amount: 75 },
     ],
   )
 
@@ -46,7 +45,7 @@ test('includes archived customer debt in the ledger and totals', () => {
 
 test('archives a customer without debt without changing the ledger', () => {
   const ledger = buildLedger(
-    [{ name: 'Ramesh', archived: true }],
+    [{ id: 'Ramesh', name: 'Ramesh', archived: true }],
     [],
   )
 
@@ -55,10 +54,10 @@ test('archives a customer without debt without changing the ledger', () => {
 
 test('allows repayments to create an advance balance', () => {
   const ledger = buildLedger(
-    [{ name: 'Ramesh' }],
+    [{ id: 'Ramesh', name: 'Ramesh' }],
     [
-      { contact: 'Ramesh', transactionType: 'loan', amount: 50.5 },
-      { contact: 'Ramesh', transactionType: 'repayment', amount: 100 },
+      { customerId: 'Ramesh', transactionType: 'loan', amount: 50.5 },
+      { customerId: 'Ramesh', transactionType: 'repayment', amount: 100 },
     ],
   )
 

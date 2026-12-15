@@ -11,6 +11,7 @@ import {
 } from '../src/customerSelection.js'
 import {
   applyTransactionMutation,
+  getCollectionBreakdown,
   getOutstandingTotal,
   isTransactionActive,
 } from '../src/transactionManagement.js'
@@ -79,6 +80,25 @@ test('resolves picker selections by customer id after reload', () => {
   )
 })
 
+test('customer picker selection tolerates missing or stale hydrated candidates', () => {
+  const customers = [{ id: 'sita-id', name: 'Sita' }]
+
+  assert.equal(resolveCustomerSelection(null, { id: 'sita-id', name: 'Sita' }, customers)?.id, 'sita-id')
+  assert.equal(resolveCustomerSelection({ customerMatches: [null] }, 'Sita', customers), null)
+  assert.equal(resolveCustomerSelection({ customerMatches: [] }, { id: 'stale-id' }, customers), null)
+  assert.equal(
+    resolveCustomerSelection(
+      { customerMatches: [{ contact: { name: 'Ramesh' } }] },
+      'Ramesh',
+      [
+        { id: 'ramesh-one', name: 'Ramesh' },
+        { id: 'ramesh-two', name: 'Ramesh' },
+      ],
+    ),
+    null,
+  )
+})
+
 test('recalculates balances after edit, reverse, and delete', () => {
   const transactions = [
     { id: 'one', contact: 'Ramesh', transactionType: 'loan', amount: 100 },
@@ -131,6 +151,23 @@ test('total to collect excludes advances but includes archived debt', () => {
   const ledger = { Ramesh: 2500, Rahul: 125, Geeta: -50 }
 
   assert.equal(getOutstandingTotal(customers, ledger), 2625)
+})
+
+test('collection breakdown separates active dues, archived dues, and advances without changing total', () => {
+  const active = [{ name: 'Ramesh' }, { name: 'Sita' }]
+  const archived = [{ name: 'Rahul' }]
+  const ledger = { Ramesh: 250, Sita: -50, Rahul: 125 }
+  const breakdown = getCollectionBreakdown(active, archived, ledger)
+
+  assert.deepEqual(breakdown, {
+    activeDues: 250,
+    archivedDues: 125,
+    advanceTotal: 50,
+  })
+  assert.equal(
+    getOutstandingTotal([...active, ...archived], ledger),
+    breakdown.activeDues + breakdown.archivedDues,
+  )
 })
 
 test('sidebar total includes active and archived customers', async () => {

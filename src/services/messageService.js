@@ -1,7 +1,11 @@
 import { messageRepository } from '../repositories/messageRepository.js'
 
-export function getMessages(customerId, includeLegacy = false) {
-  return messageRepository.getLast(100, customerId, includeLegacy)
+export function getMessages(customerId) {
+  return messageRepository.getLast(100, customerId)
+}
+
+export function getUnassignedMessages() {
+  return messageRepository.getUnassigned()
 }
 
 export function saveMessages(messages, expectedUserId) {

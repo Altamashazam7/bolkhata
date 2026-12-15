@@ -1,9 +1,15 @@
-export function getCustomerConversationMessages(messages, customerId, legacyCustomerId) {
+export function getCustomerConversationMessages(messages, customerId) {
   if (!customerId) return []
-
+  const pendingSourceIds = new Set(
+    messages
+      .filter((message) => message.customerId == null && message.kind === 'customer-picker')
+      .map((message) => message.sourceMessageId)
+      .filter(Boolean),
+  )
   return messages.filter((message) =>
     message.customerId === customerId ||
-    (message.customerId == null && customerId === legacyCustomerId),
+    (message.customerId == null &&
+      (message.kind === 'customer-picker' || pendingSourceIds.has(message.id))),
   )
 }
 
@@ -20,8 +26,8 @@ export function applyConversationTransactionAction(messages, transactionId, acti
   return messages.map((message) => {
     let updatedMessage = message
 
-    if (context?.ledger && message.balance?.contact) {
-      const balance = context.ledger[message.balance.contact]
+    if (context?.ledger && message.balance?.customerId) {
+      const balance = context.ledger[message.balance.customerId]
       if (typeof balance === 'number' && Number.isFinite(balance)) {
         updatedMessage = {
           ...updatedMessage,
@@ -35,7 +41,7 @@ export function applyConversationTransactionAction(messages, transactionId, acti
 
     if (context?.ledger && context?.customers && message.allSummary) {
       const outstanding = context.customers.reduce((total, customer) => {
-        const balance = Number(context.ledger[customer.name] ?? 0)
+        const balance = Number(context.ledger[customer.id] ?? 0)
         return total + (balance > 0 ? balance : 0)
       }, 0)
       updatedMessage = {
@@ -95,9 +101,30 @@ export function applyConversationTransactionAction(messages, transactionId, acti
   })
 }
 
-export function getConversationCustomerId(parsedMessage, activeContact, customers) {
-  const contact = parsedMessage.contact ?? parsedMessage.balance?.contact ?? activeContact
-  return customers.find((customer) => customer.name === contact)?.id ?? null
+export function getConversationCustomerId(
+  parsedMessage,
+  customers = [],
+  activeCustomerId,
+) {
+  const availableCustomers = Array.isArray(customers) ? customers : []
+  if (!parsedMessage) {
+    return availableCustomers.some((customer) => customer.id === activeCustomerId)
+      ? activeCustomerId
+      : null
+  }
+  const parsedCustomerId =
+    parsedMessage?.customerId ?? parsedMessage?.matchAudit?.matchedCustomerId
+  if (parsedMessage.kind === 'customer-picker') return null
+  if (parsedCustomerId) {
+    return availableCustomers.some((customer) => customer.id === parsedCustomerId)
+      ? parsedCustomerId
+      : null
+  }
+  if (parsedMessage.contact || parsedMessage.balance?.contact) return null
+  return activeCustomerId &&
+    availableCustomers.some((customer) => customer.id === activeCustomerId)
+    ? activeCustomerId
+    : null
 }
 
 export function getCustomerSwitchOptions(customers, activeCustomerId) {
