@@ -59,6 +59,7 @@ import {
 import { resolveCustomerSelection } from './customerSelection.js'
 import { upsertCustomer } from './customerState.js'
 import {
+  DUPLICATE_CUSTOMER_NAME_MESSAGE,
   hasDuplicateCustomerName,
   hasDuplicateCustomerPhone,
 } from './customerValidation.js'
@@ -464,6 +465,10 @@ function CustomerDialog({
       setError('Please enter a customer name.')
       return
     }
+    if (!isArchive && duplicateName) {
+      setError(DUPLICATE_CUSTOMER_NAME_MESSAGE)
+      return
+    }
     if (!isArchive && phone.trim() && !isValidIndianMobile(phone)) {
       setError(INVALID_INDIAN_MOBILE_MESSAGE)
       return
@@ -561,8 +566,8 @@ function CustomerDialog({
               />
             </label>
             {duplicateName && (
-              <p className="customer-dialog-warning" role="status">
-                Another customer has this name. You can still add them; choose by customer ID in the customer picker.
+              <p className="customer-dialog-warning" role="alert">
+                {DUPLICATE_CUSTOMER_NAME_MESSAGE}
               </p>
             )}
             {error && <p className="customer-dialog-error" role="alert">{error}</p>}
@@ -570,7 +575,7 @@ function CustomerDialog({
               <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
-              <button type="submit" className="customer-primary" disabled={saving}>
+              <button type="submit" className="customer-primary" disabled={saving || duplicateName}>
                 {saving ? 'Saving…' : mode === 'edit' ? 'Save changes' : 'Add customer'}
               </button>
             </div>
@@ -588,6 +593,7 @@ function TransactionActionConfirmDialog({
   ledgerBalance,
   onCancel,
   onConfirm,
+  saving,
 }) {
   const resultingBalance = transaction.transactionType === 'loan'
     ? ledgerBalance - transaction.amount
@@ -739,6 +745,7 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
           transaction={pendingAction.transaction}
           action={pendingAction.action}
           ledgerBalance={ledgerBalance}
+          saving={saving}
           onCancel={() => setPendingAction(null)}
           onConfirm={() => void confirmPendingAction()}
         />
@@ -1191,6 +1198,9 @@ function App() {
     const trimmedName = name.trim()
     if (!trimmedName) throw new Error('Name is required.')
 
+    if (hasDuplicateCustomerName(trimmedName, allCustomers, id)) {
+      throw new Error(DUPLICATE_CUSTOMER_NAME_MESSAGE)
+    }
     if (hasDuplicateCustomerPhone(phone ?? '', allCustomers, id)) {
       throw new Error('A customer with this phone number already exists.')
     }
@@ -1208,7 +1218,7 @@ function App() {
         if (/phone/i.test(error?.message ?? '') || /customers_user_phone_key/i.test(error?.message ?? '')) {
           throw new Error('A customer with this phone number already exists.')
         }
-        throw new Error('A customer with this name already exists.')
+        throw new Error(DUPLICATE_CUSTOMER_NAME_MESSAGE)
       }
       console.error('Failed to save customer:', error)
       throw new Error('Could not save this customer. Please try again.')

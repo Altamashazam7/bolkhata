@@ -51,10 +51,17 @@ test('history reverse and delete actions use an in-app confirmation modal', () =
   const historyStart = appSource.indexOf('function TransactionHistoryDialog')
   const historyEnd = appSource.indexOf('function App()', historyStart)
   const historySource = appSource.slice(historyStart, historyEnd)
+  const actionDialogStart = appSource.indexOf('function TransactionActionConfirmDialog')
+  const actionDialogSource = appSource.slice(actionDialogStart, historyStart)
   assert.doesNotMatch(historySource, /window\.confirm/)
   assert.match(historySource, /actionInProgressRef\.current\) return/)
+  assert.match(historySource, /performAction\('reverse', transaction\)/)
+  assert.match(historySource, /performAction\('delete', transaction\)/)
   assert.match(historySource, /await onAction\(action, transaction\)[\s\S]*?setPendingAction\(null\)/)
   assert.match(historySource, /actionInProgressRef\.current = false/)
+  assert.match(historySource, /<TransactionActionConfirmDialog[\s\S]*?saving=\{saving\}/)
+  assert.match(actionDialogSource, /onConfirm,\s*saving,/)
+  assert.match(actionDialogSource, /disabled=\{saving\}/)
 })
 
 test('customer selection has a hydrated-candidate fallback and never blocks on alias writes', () => {
