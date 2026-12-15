@@ -115,6 +115,7 @@ export function getConversationCustomerId(
   const parsedCustomerId =
     parsedMessage?.customerId ?? parsedMessage?.matchAudit?.matchedCustomerId
   if (parsedMessage.kind === 'customer-picker') return null
+  if (parsedMessage.explicitCustomerMention) return null
   if (parsedCustomerId) {
     return availableCustomers.some((customer) => customer.id === parsedCustomerId)
       ? parsedCustomerId

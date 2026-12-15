@@ -82,14 +82,21 @@ test('parses common English repayment phrases for a customer', () => {
 })
 
 test('parses Hindi balance question like its Roman spelling', () => {
+  const customers = [
+    { id: 'ramesh-id', name: 'Ramesh' },
+    { id: 'sharma-id', name: 'Sharma ji' },
+    { id: 'geeta-id', name: 'Geeta didi' },
+  ]
+  const idLedger = { 'ramesh-id': 300, 'sharma-id': 1500, 'geeta-id': 0 }
   const expected = {
     kind: 'reply',
     text: 'Ramesh ka ₹300 baaki hai.',
-    balance: { contact: 'Ramesh', amount: 300 },
+    customerId: 'ramesh-id',
+    balance: { customerId: 'ramesh-id', contact: 'Ramesh', amount: 300 },
   }
 
-  assert.deepEqual(parseMessage('रमेश का कितना बाकी है', ledger, []), expected)
-  assert.deepEqual(parseMessage('Ramesh ka kitna baaki hai', ledger, []), expected)
+  assert.deepEqual(parseMessage('रमेश का कितना बाकी है', idLedger, [], customers), expected)
+  assert.deepEqual(parseMessage('Ramesh ka kitna baaki hai', idLedger, [], customers), expected)
 })
 
 test('parses entries for dynamically loaded customers', () => {
@@ -159,7 +166,6 @@ test('uses the active customer for shorthand entries without a name', () => {
   assert.equal(
     getConversationCustomerId(
       activeEntry,
-      activeCustomer.name,
       [
         { id: 'kiran-store-first', name: 'Kiran Store' },
         activeCustomer,
@@ -237,8 +243,69 @@ test('a named customer always overrides the active chat customer', () => {
   assert.equal(parsed.kind, 'confirmation')
   assert.equal(parsed.contact, 'Sita')
   assert.equal(
-    getConversationCustomerId(parsed, 'Ramesh', customers, 'ramesh-id'),
+    getConversationCustomerId(parsed, customers, 'ramesh-id'),
     'sita-id',
+  )
+})
+
+test('English, Hindi, and mixed-language names override the active chat', () => {
+  const customers = [
+    { id: 'ramesh-id', name: 'Ramesh' },
+    { id: 'sita-id', name: 'Sita' },
+    { id: 'mohan-id', name: 'Mohan' },
+  ]
+  const cases = [
+    ['Sita 150 jama', 'Sita', 'sita-id'],
+    ['सीता ने 100 जमा किया', 'Sita', 'sita-id'],
+    ['Sita ने 100 jama किया', 'Sita', 'sita-id'],
+  ]
+
+  for (const [command, contact, customerId] of cases) {
+    const parsed = parseMessage(
+      command,
+      { 'ramesh-id': 300, 'sita-id': 0, 'mohan-id': 200 },
+      [],
+      customers,
+      'Ramesh',
+      'ramesh-id',
+    )
+    assert.equal(parsed.contact, contact, command)
+    assert.equal(parsed.customerId, customerId, command)
+    assert.equal(
+      getConversationCustomerId(parsed, customers, 'ramesh-id'),
+      customerId,
+      command,
+    )
+  }
+
+  const balance = parseMessage(
+    'Mohan ka kitna baki hai',
+    { 'ramesh-id': 300, 'sita-id': 0, 'mohan-id': 200 },
+    [],
+    customers,
+    'Ramesh',
+    'ramesh-id',
+  )
+  assert.equal(balance.balance.customerId, 'mohan-id')
+  assert.equal(balance.balance.amount, 200)
+})
+
+test('an unmatched explicit name never falls back to the active customer', () => {
+  const parsed = parseMessage(
+    'Nayan 150 jama',
+    { 'ramesh-id': 300 },
+    [],
+    [{ id: 'ramesh-id', name: 'Ramesh' }],
+    'Ramesh',
+    'ramesh-id',
+  )
+
+  assert.notEqual(parsed.kind, 'confirmation')
+  assert.equal(parsed.explicitCustomerMention, true)
+  assert.equal(parsed.createCustomerSuggestion.suggestedName, 'nayan')
+  assert.equal(
+    getConversationCustomerId(parsed, [{ id: 'ramesh-id', name: 'Ramesh' }], 'ramesh-id'),
+    null,
   )
 })
 

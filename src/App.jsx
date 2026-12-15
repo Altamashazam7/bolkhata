@@ -56,6 +56,7 @@ import {
   normalizeIndianMobile,
 } from './validation.js'
 import { resolveCustomerSelection } from './customerSelection.js'
+import { upsertCustomer } from './customerState.js'
 import {
   hasDuplicateCustomerName,
   hasDuplicateCustomerPhone,
@@ -1318,6 +1319,9 @@ function App() {
     let restoredCustomer
     try {
       restoredCustomer = await restoreCustomer(customer.id, authenticatedUserId)
+      if (!restoredCustomer || restoredCustomer.id !== customer.id) {
+        throw new Error('The restored customer details were unavailable.')
+      }
     } catch (error) {
       console.error('Failed to restore customer:', error)
       throw new Error('Could not restore this customer. Please try again.')
@@ -1325,15 +1329,25 @@ function App() {
 
     clearNotice()
     const customerWithAliases = {
+      ...customer,
       ...restoredCustomer,
+      archived: false,
       aliases: customer.aliases ?? customer.customer_aliases ?? [],
     }
-    setAllCustomers((current) => current.map((entry) =>
-      entry.id === customer.id ? customerWithAliases : entry,
-    ))
-    setCustomers((current) => [...current, customerWithAliases])
+    setAllCustomers((current) => upsertCustomer(current, customerWithAliases))
+    setCustomers((current) => upsertCustomer(current, customerWithAliases))
     setActiveCustomerId(customerWithAliases.id)
     announceAccountDataChange()
+  }
+
+  async function handleRestoreCustomer(customer) {
+    try {
+      await restoreSelectedCustomer(customer)
+      setCustomerSearch('')
+      setMobileCustomerMenuOpen(false)
+    } catch (error) {
+      showNotice(error.message || 'Could not restore this customer. Please try again.', 'error')
+    }
   }
 
   function sendMessage(text) {
@@ -2098,7 +2112,7 @@ function App() {
                   )}
                   <button
                     type="button"
-                    onClick={() => void restoreSelectedCustomer(customer)}
+                    onClick={() => void handleRestoreCustomer(customer)}
                   >
                     Restore / Unarchive
                   </button>
@@ -2226,13 +2240,7 @@ function App() {
                           type="button"
                           disabled={ledgerSyncing}
                           onClick={() => {
-                            void restoreSelectedCustomer(customer)
-                              .then(() => {
-                                  clearNotice()
-                                setCustomerSearch('')
-                                setMobileCustomerMenuOpen(false)
-                              })
-                                .catch((error) => showNotice(error.message, 'error'))
+                            void handleRestoreCustomer(customer)
                           }}
                         >
                           Restore

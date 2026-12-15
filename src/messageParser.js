@@ -136,6 +136,28 @@ function containsKnownCustomerName(text, contacts = []) {
   })
 }
 
+function getExplicitCustomerText(text) {
+  const commandTokens = new Set(
+    Object.values(intentPhrases)
+      .flat()
+      .flatMap((phrase) => normalizeName(phrase).split(' ')),
+  )
+  const grammarTokens = new Set([
+    'ne', 'ka', 'ki', 'ke', 'ko', 'se', 'hai', 'hain', 'tha', 'thi', 'ba',
+    'ने', 'का', 'की', 'के', 'को', 'से', 'है', 'हैं', 'था', 'थी', 'बा',
+    'আছে',
+    'from', 'by', 'to',
+  ])
+  return normalizeName(text)
+    .split(' ')
+    .filter(Boolean)
+    .filter((token) =>
+      !/^\d+$/u.test(token) &&
+      !commandTokens.has(token) &&
+      !grammarTokens.has(token))
+    .join(' ')
+}
+
 function addMatchAudit(result, match, originalInput, matchedCustomerId = match.contact?.id ?? null) {
   const audit = {
     originalInput,
@@ -192,10 +214,13 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   const isRepayment = matchesIntent(normalizedCommand, 'repayment')
   const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
   const customerMatch = matchCustomer(text, contacts)
+  const explicitCustomerText = getExplicitCustomerText(text)
+  const hasExplicitCustomer = Boolean(explicitCustomerText)
   const hasActiveTransactionShorthand =
     Boolean(activeContact) &&
     amount !== null &&
     transactionType !== 'unknown' &&
+    !hasExplicitCustomer &&
     !containsKnownCustomerName(text, contacts) &&
     !['matched', 'identity-confirmation'].includes(customerMatch.status) &&
     !(
@@ -207,6 +232,7 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   if (
     customerMatch.status === 'ambiguous' &&
     !hasActiveTransactionShorthand &&
+    customerMatch.confidence >= CUSTOMER_CONFIRMATION_CONFIDENCE &&
     !(isBalanceQuestion && customerMatch.confidence < CUSTOMER_CONFIRMATION_CONFIDENCE)
   ) {
     const names = customerMatch.candidates.map(({ contact }) => contact.name).join(' or ')
@@ -236,7 +262,7 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
 
   const contact = customerMatch.status === 'matched'
     ? customerMatch.contact.name
-    : (isBalanceQuestion || hasActiveTransactionShorthand
+    : ((isBalanceQuestion && !hasExplicitCustomer) || hasActiveTransactionShorthand
       ? activeContact
       : undefined)
 
@@ -245,9 +271,10 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
       kind: 'reply',
       text: `I couldn't identify that customer with enough confidence. Create a new customer?`,
       createCustomerSuggestion: {
-        suggestedName: customerMatch.matchedText || '',
+        suggestedName: explicitCustomerText || customerMatch.matchedText || '',
         confidence: customerMatch.confidence,
       },
+      explicitCustomerMention: hasExplicitCustomer,
     }, customerMatch, text)
   }
 
@@ -255,6 +282,7 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
     return {
       kind: 'reply',
       text: 'I couldn’t find that name in your khata. Try Ramesh, Sharma ji, or Geeta didi.',
+      explicitCustomerMention: hasExplicitCustomer,
     }
   }
 
