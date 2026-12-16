@@ -1297,6 +1297,20 @@
 .message-search-target .message-bubble {
   outline: 3px solid #d97706;
   outline-offset: 3px;
+  animation: message-search-highlight 700ms ease-in-out 2;
+  box-shadow: 0 0 0 5px rgb(217 119 6 / 16%);
+}
+
+@keyframes message-search-highlight {
+  50% {
+    box-shadow: 0 0 0 9px rgb(217 119 6 / 24%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-search-target .message-bubble {
+    animation: none;
+  }
 }
 
 .message-user {

@@ -88,6 +88,12 @@ import {
   mergeMessageContext,
   searchCustomersByPriority,
 } from './unifiedSearch.js'
+import {
+  clearCustomerDraft,
+  getCustomerDraft,
+  getCustomerDraftKey,
+  saveCustomerDraft,
+} from './customerDrafts.js'
 import './App.css'
 
 const whatsappV2NavigationEnabled =
@@ -593,7 +599,6 @@ function Composer({
     event.preventDefault()
     if (disabled || !draft.trim()) return
     onSend(draft)
-    setDraft('')
   }
 
   return (
@@ -958,7 +963,7 @@ function App() {
   const [transactions, setTransactions] = useState([])
   const [customers, setCustomers] = useState([])
   const [allCustomers, setAllCustomers] = useState([])
-  const [draft, setDraft] = useState('')
+  const [customerDrafts, setCustomerDrafts] = useState({})
   const [activeCustomerId, setActiveCustomerId] = useState(null)
   const [mobileInboxOpen, setMobileInboxOpen] = useState(whatsappV2NavigationEnabled)
   const [inboxFilter, setInboxFilter] = useState('All')
@@ -1207,6 +1212,21 @@ function App() {
 
   const activeCustomer = customers.find((customer) => customer.id === activeCustomerId) ??
     null
+  const currentDraftKey = getCustomerDraftKey(authenticatedUserId, activeCustomer?.id)
+  const draft = getCustomerDraft(customerDrafts, currentDraftKey)
+  function updateCurrentDraft(value) {
+    if (!currentDraftKey) return
+    setCustomerDrafts((current) =>
+      saveCustomerDraft(current, currentDraftKey, value),
+    )
+  }
+  function clearDraft(key) {
+    if (!key) return
+    setCustomerDrafts((current) => clearCustomerDraft(current, key))
+  }
+  function clearCurrentDraft() {
+    clearDraft(currentDraftKey)
+  }
   const archivedCustomers = allCustomers.filter((customer) => customer.archived)
   const collectionBreakdown = getCollectionBreakdown(customers, archivedCustomers, ledger)
   const todaySummary = buildTodaySummary(transactions)
@@ -1839,6 +1859,7 @@ function App() {
   }
 
   function sendMessage(text) {
+    const draftKeyToClear = currentDraftKey
     if (ledgerSyncing) {
       showNotice('Syncing your latest ledger. Please try again in a moment.', 'warning')
       return
@@ -1888,6 +1909,7 @@ function App() {
       },
     ]
     conversationMessages.unshift(userMessage)
+    clearDraft(draftKeyToClear)
     if (customerId) {
       const selectedCustomer = customers.find((customer) => customer.id === customerId)
       if (customerId !== activeCustomerId) rememberCustomerScrollPosition()
@@ -2281,7 +2303,7 @@ function App() {
     )
     setMessages(initialMessages)
     messagesRef.current = initialMessages
-    setDraft('')
+    clearCurrentDraft()
     setListening(false)
     clearNotice()
   }
@@ -2334,7 +2356,7 @@ function App() {
         (message) => message.kind === 'identity-confirmation',
       )
 
-      setDraft('')
+      clearCurrentDraft()
       if (
         pendingConfirmation &&
         ['haan', 'हाँ', 'हां', 'yes', 'sahi hai', 'सही है'].includes(normalizedTranscript)
@@ -3097,7 +3119,7 @@ function App() {
         )}
         <Composer
           draft={draft}
-          setDraft={setDraft}
+          setDraft={updateCurrentDraft}
           onSend={sendMessage}
           onVoice={startVoiceInput}
           listening={listening}
