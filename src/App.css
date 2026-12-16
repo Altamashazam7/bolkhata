@@ -126,6 +126,41 @@
   box-shadow: 0 8px 18px rgb(31 143 94 / 16%);
 }
 
+.inbox-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 14px 14px;
+  padding: 11px 10px;
+  background: #f6f8f6;
+  border: 1px solid #e8ede9;
+  border-radius: 12px;
+}
+
+.inbox-summary > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inbox-summary span {
+  min-height: 22px;
+  color: #78877c;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.inbox-summary strong {
+  overflow: hidden;
+  color: #263a2e;
+  font-size: 14px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .collection-breakdown {
   display: grid;
   gap: 5px;
@@ -751,6 +786,12 @@
   font-size: 11px;
   font-weight: 650;
   white-space: nowrap;
+}
+
+.whatsapp-v2-navigation .contact-amount {
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 750;
 }
 
 .balance-badge {
@@ -1948,6 +1989,19 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 5px 12px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .mobile-inbox-header + .inbox-summary {
+    margin: 12px 12px 6px;
+  }
+
+  .inbox-summary {
+    gap: 6px;
+    padding: 11px 9px;
+  }
+
+  .inbox-summary strong {
+    font-size: clamp(12px, 3.8vw, 15px);
   }
 
   .mobile-inbox-row {

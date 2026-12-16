@@ -1,5 +1,15 @@
 import { formatRupees } from './messageParser.js'
 
+export function getInboxBalancePresentation(balance) {
+  if (balance > 0) {
+    return { label: `${formatRupees(balance)} Due`, tone: 'owed' }
+  }
+  if (balance < 0) {
+    return { label: `${formatRupees(Math.abs(balance))} Advance`, tone: 'advance' }
+  }
+  return { label: `${formatRupees(0)} Settled`, tone: 'settled' }
+}
+
 export function getCustomerLastActivity(messages, customerId) {
   const lastMessage = messages.reduce(
     (latest, message) => message.customerId === customerId ? message : latest,

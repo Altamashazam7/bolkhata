@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { parseMessage, formatRupees } from './messageParser'
+import { buildTodaySummary, parseMessage, formatRupees } from './messageParser'
 import { formatBalance, getBalancePresentation } from './amounts.js'
 import { contactDetails, detectSourceLanguage, normalizeName } from './contactMatching'
 import { buildLedger } from './ledger.js'
@@ -74,7 +74,10 @@ import {
 } from './transactionManagement.js'
 import { isPositiveAmount } from './amounts.js'
 import { createAccountSyncChannel } from './accountSync.js'
-import { getCustomerLastActivity } from './inbox.js'
+import {
+  getCustomerLastActivity,
+  getInboxBalancePresentation,
+} from './inbox.js'
 import './App.css'
 
 const whatsappV2NavigationEnabled =
@@ -161,6 +164,23 @@ function UnavailableButton({ label, className = '', wrapperClassName = '', toolt
 
 function Avatar({ initials, color, size = 'regular' }) {
   return <div className={`avatar avatar-${color} avatar-${size}`}>{initials}</div>
+}
+
+function InboxSummary({ totalToCollect, advances, todayCollection, syncing }) {
+  return (
+    <section className="inbox-summary" aria-label="Inbox summary">
+      {[
+        ['Total To Collect', totalToCollect],
+        ['Advances', advances],
+        ["Today's Collection", todayCollection],
+      ].map(([label, amount]) => (
+        <div key={label}>
+          <span>{label}</span>
+          <strong aria-live="polite">{syncing ? 'Updating…' : formatRupees(amount)}</strong>
+        </div>
+      ))}
+    </section>
+  )
 }
 
 function ConfirmationCard({
@@ -946,6 +966,7 @@ function App() {
     null
   const archivedCustomers = allCustomers.filter((customer) => customer.archived)
   const collectionBreakdown = getCollectionBreakdown(customers, archivedCustomers, ledger)
+  const todaySummary = buildTodaySummary(transactions)
   const visibleCustomers = filterCustomers(customers, customerSearch)
   const visibleArchivedCustomers = filterCustomers(archivedCustomers, customerSearch)
   const mobileVisibleCustomers = filterCustomers(customers, customerSearch)
@@ -2066,21 +2087,30 @@ function App() {
           <span>bol<span>khata</span></span>
         </header>
 
-        <section className="ledger-overview">
-          <div className="overview-copy">
-            <span className="eyebrow">TOTAL TO COLLECT</span>
-            <strong aria-live="polite">
-              {ledgerSyncing ? 'Updating…' : formatRupees(getOutstandingTotal(allCustomers, ledger))}
-            </strong>
-            <div className="collection-breakdown" aria-label="Collection breakdown">
-              <span>Active dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.activeDues)}</strong></span>
-              <span>Archived dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.archivedDues)}</strong></span>
-              <span>Advances <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.advanceTotal)}</strong></span>
+        {whatsappV2NavigationEnabled ? (
+          <InboxSummary
+            totalToCollect={getOutstandingTotal(allCustomers, ledger)}
+            advances={collectionBreakdown.advanceTotal}
+            todayCollection={todaySummary.repaymentTotal}
+            syncing={ledgerSyncing}
+          />
+        ) : (
+          <section className="ledger-overview">
+            <div className="overview-copy">
+              <span className="eyebrow">TOTAL TO COLLECT</span>
+              <strong aria-live="polite">
+                {ledgerSyncing ? 'Updating…' : formatRupees(getOutstandingTotal(allCustomers, ledger))}
+              </strong>
+              <div className="collection-breakdown" aria-label="Collection breakdown">
+                <span>Active dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.activeDues)}</strong></span>
+                <span>Archived dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.archivedDues)}</strong></span>
+                <span>Advances <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.advanceTotal)}</strong></span>
+              </div>
+              <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
             </div>
-            <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
-          </div>
-          <div className="overview-icon"><Icon name="book" size={21} /></div>
-        </section>
+            <div className="overview-icon"><Icon name="book" size={21} /></div>
+          </section>
+        )}
 
         <label className="customer-search">
           <Icon name="search" size={16} />
@@ -2112,7 +2142,9 @@ function App() {
         <nav className="contact-list" aria-label="Chats">
           {visibleCustomers.map((customer) => {
             const presentation = getCustomerPresentation(customer.name)
-            const balancePresentation = getBalancePresentation(ledger[customer.id] ?? 0)
+            const balancePresentation = whatsappV2NavigationEnabled
+              ? getInboxBalancePresentation(ledger[customer.id] ?? 0)
+              : getBalancePresentation(ledger[customer.id] ?? 0)
             const lastActivity = getCustomerLastActivity(messages, customer.id)
             return (
               <div className="customer-entry" key={customer.id}>
@@ -2251,10 +2283,16 @@ function App() {
               <Icon name="plus" size={18} />
             </button>
           </header>
+          <InboxSummary
+            totalToCollect={getOutstandingTotal(allCustomers, ledger)}
+            advances={collectionBreakdown.advanceTotal}
+            todayCollection={todaySummary.repaymentTotal}
+            syncing={ledgerSyncing}
+          />
           <nav className="mobile-inbox-list" aria-label="Customers">
             {mobileVisibleCustomers.map((customer) => {
               const presentation = getCustomerPresentation(customer.name)
-              const balancePresentation = getBalancePresentation(ledger[customer.id] ?? 0)
+              const balancePresentation = getInboxBalancePresentation(ledger[customer.id] ?? 0)
               const lastActivity = getCustomerLastActivity(messages, customer.id)
               return (
                 <button
