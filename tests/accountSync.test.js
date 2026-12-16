@@ -282,8 +282,8 @@ test('App refreshes locally and broadcasts after committed account mutations', a
     /const announceAccountDataChange = useCallback\(\(\) => \{\s*requestAccountRefresh\(\)\s*accountSyncChannel\.current\?\.announceUpdate\(\)/,
   )
   assert.match(appSource, /setLedgerSyncing\(true\)\s*setDataReload\(\(current\) => current \+ 1\)/)
-  assert.match(appSource, /ledgerSyncing \? 'Updating…' : balancePresentation\.label/)
-  assert.match(appSource, /ledgerSyncing \? 'Updating…' : formatRupees\(getOutstandingTotal/)
+  assert.match(appSource, /getDisplayedBalanceLabel\(balancePresentation, inboxDataStale\)/)
+  assert.match(appSource, /getDisplayedBalanceLabel\(\s*\{ label: formatRupees\(getOutstandingTotal/)
 
   for (const handler of [
     'saveCustomer',

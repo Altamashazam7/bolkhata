@@ -143,9 +143,9 @@ test('feature-flagged inbox rows show customer, balance, activity, and activity 
 })
 
 test('inbox summary shows total due, advances, and today’s collection on desktop and mobile', () => {
-  assert.match(appSource, /function InboxSummary\(\{ totalToCollect, advances, todayCollection, syncing \}\)/)
+  assert.match(appSource, /function InboxSummary\(\{[\s\S]*?totalToCollect,[\s\S]*?todayCollection,[\s\S]*?lastUpdated,[\s\S]*?stale,/)
   assert.match(appSource, /buildTodaySummary\(transactions\)/)
-  assert.match(appSource, /todayCollection=\{todaySummary\.repaymentTotal\}/)
+  assert.match(appSource, /todayCollection=\{inboxTodayCollection\}/)
   assert.match(appSource, /aria-label="Inbox summary"/)
   assert.match(appSource, /className="mobile-inbox"[\s\S]*?<InboxSummary/)
   assert.match(styles, /\.inbox-summary\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s)
@@ -154,6 +154,16 @@ test('inbox summary shows total due, advances, and today’s collection on deskt
   assert.match(appSource, /function InboxFilters\(\{ selectedFilter, onSelect \}\)/)
   assert.match(appSource, /aria-pressed=\{selectedFilter === filter\}/)
   assert.match(appSource, /<InboxFilters selectedFilter=\{inboxFilter\}/)
+})
+
+test('inbox renders cache freshness and blocks accounting writes while offline', () => {
+  assert.match(appSource, /Offline · read-only/)
+  assert.match(appSource, /Last updated:/)
+  assert.match(appSource, /Cached · \$\{presentation\.label\}/)
+  assert.match(appSource, /function requireOnlineForWrite\(\)[\s\S]*?if \(isOnline && navigator\.onLine\) return true/)
+  assert.match(appSource, /async function confirmEntry\(id\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
+  assert.match(appSource, /async function handleTransactionAction\(action, transaction, changes\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
+  assert.match(appSource, /function sendMessage\(text\) \{\s*const draftKeyToClear = currentDraftKey\s*if \(!requireOnlineForWrite\(\)\) return/)
 })
 
 test('customer selection opens its ledger and back returns to the mounted inbox', () => {

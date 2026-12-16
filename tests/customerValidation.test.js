@@ -19,7 +19,7 @@ test('duplicate customer names are blocked and the warning suggests distinct nam
 
   const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
   assert.match(appSource, /if \(!isArchive && duplicateName\)/)
-  assert.match(appSource, /disabled=\{saving \|\| duplicateName\}/)
+  assert.match(appSource, /disabled=\{saving \|\| duplicateName \|\| ledgerSyncing \|\| offline\}/)
   assert.doesNotMatch(appSource, /You can still add them|choose by customer ID in the customer picker/i)
 })
 

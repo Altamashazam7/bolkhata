@@ -78,6 +78,12 @@ import {
 import { isPositiveAmount } from './amounts.js'
 import { createAccountSyncChannel } from './accountSync.js'
 import {
+  clearInboxCache,
+  createInboxCacheSnapshot,
+  readInboxCache,
+  writeInboxCache,
+} from './inboxCache.js'
+import {
   filterInboxCustomers,
   getCustomerLastActivity,
   getInboxBalancePresentation,
@@ -182,20 +188,88 @@ function Avatar({ initials, color, size = 'regular' }) {
   return <div className={`avatar avatar-${color} avatar-${size}`}>{initials}</div>
 }
 
-function InboxSummary({ totalToCollect, advances, todayCollection, syncing }) {
+function getInboxActivity(customers, messages) {
+  const lastMessages = new Map()
+  for (const message of messages) {
+    if (message.customerId) lastMessages.set(message.customerId, message)
+  }
+
+  return Object.fromEntries(customers.map((customer) => [
+    customer.id,
+    getCustomerLastActivity(
+      lastMessages.has(customer.id) ? [lastMessages.get(customer.id)] : [],
+      customer.id,
+    ),
+  ]))
+}
+
+function getInboxSummary(customers, balances, transactions) {
+  const activeCustomers = customers.filter((customer) => !customer.archived)
+  const archivedCustomers = customers.filter((customer) => customer.archived)
+  return {
+    ...getCollectionBreakdown(activeCustomers, archivedCustomers, balances),
+    totalToCollect: getOutstandingTotal(customers, balances),
+    todayCollection: buildTodaySummary(transactions).repaymentTotal,
+  }
+}
+
+function getDisplayedBalanceLabel(presentation, stale) {
+  return stale ? `Cached · ${presentation.label}` : presentation.label
+}
+
+function InboxConnectionStatus({ offline, syncing, lastUpdated, stale }) {
   return (
-    <section className="inbox-summary" aria-label="Inbox summary">
-      {[
-        ['Total To Collect', totalToCollect],
-        ['Advances', advances],
-        ["Today's Collection", todayCollection],
-      ].map(([label, amount]) => (
-        <div key={label}>
-          <span>{label}</span>
-          <strong aria-live="polite">{syncing ? 'Updating…' : formatRupees(amount)}</strong>
-        </div>
-      ))}
-    </section>
+    <div className={`inbox-sync-status ${offline ? 'inbox-sync-offline' : ''}`} role="status">
+      <span>
+        {offline
+          ? 'Offline · read-only'
+          : syncing
+            ? 'Syncing…'
+            : stale
+              ? 'Cached data · not live'
+              : 'Synced'}
+      </span>
+      <span>
+        Last updated: {lastUpdated
+          ? new Date(lastUpdated).toLocaleString()
+          : 'Not yet synced'}
+      </span>
+    </div>
+  )
+}
+
+function InboxSummary({
+  totalToCollect,
+  advances,
+  todayCollection,
+  syncing,
+  offline,
+  lastUpdated,
+  stale,
+}) {
+  return (
+    <>
+      <section className="inbox-summary" aria-label="Inbox summary">
+        {[
+          ['Total To Collect', totalToCollect],
+          ['Advances', advances],
+          ["Today's Collection", todayCollection],
+        ].map(([label, amount]) => (
+          <div key={label}>
+            <span>{label}</span>
+            <strong aria-live="polite">
+              {stale ? `Cached · ${formatRupees(amount)}` : formatRupees(amount)}
+            </strong>
+          </div>
+        ))}
+      </section>
+      <InboxConnectionStatus
+        offline={offline}
+        syncing={syncing}
+        lastUpdated={lastUpdated}
+        stale={stale}
+      />
+    </>
   )
 }
 
@@ -241,6 +315,8 @@ function UnifiedSearchResults({
   messageResults,
   customers,
   balances,
+  cachedActivity,
+  stale,
   messages,
   messagesLoading,
   messageSearchQuery,
@@ -267,21 +343,29 @@ function UnifiedSearchResults({
           <h2>Customers</h2>
           {customerResults.map(({ customer }) => {
             const balance = getInboxBalancePresentation(balances[customer.id] ?? 0)
-            const lastActivity = getCustomerLastActivity(messages, customer.id)
+            const lastActivity = stale && cachedActivity[customer.id]
+              ? cachedActivity[customer.id]
+              : getCustomerLastActivity(messages, customer.id)
             return (
               <button
                 key={customer.id}
                 type="button"
                 className="unified-search-customer-result"
                 onClick={() => onSelectCustomer(customer)}
-                aria-label={`${customer.name}, ${balance.label}, ${lastActivity.text}`}
+                aria-label={`${customer.name}, ${getDisplayedBalanceLabel(balance, stale)}, ${lastActivity.text}`}
               >
                 <span className="unified-search-customer-main">
                   <strong>{customer.name}</strong>
-                  <span className={`balance-badge balance-${balance.tone}`}>{balance.label}</span>
+                  <span className={`balance-badge balance-${balance.tone}`}>
+                    {getDisplayedBalanceLabel(balance, stale)}
+                  </span>
                 </span>
                 <span className="unified-search-activity">
-                  <span>{messagesLoading ? 'Loading activity…' : lastActivity.text}</span>
+                  <span>
+                    {messagesLoading && !cachedActivity[customer.id]
+                      ? 'Loading activity…'
+                      : lastActivity.text}
+                  </span>
                   <time>{lastActivity.time}</time>
                 </span>
               </button>
@@ -639,6 +723,7 @@ function CustomerDialog({
   onSave,
   onArchive,
   ledgerSyncing,
+  offline,
   existingCustomers = [],
 }) {
   const { mode, customer } = dialog
@@ -716,7 +801,11 @@ function CustomerDialog({
             <p className="customer-dialog-copy">
               Archive {customer.name}? They will be removed from your active chats, but their transactions and outstanding balance will remain saved.
             </p>
-            {ledgerSyncing ? (
+            {offline ? (
+              <p className="customer-dialog-copy" role="status">
+                Cached balance: {formatRupees(dialog.balance ?? 0)}. Reconnect to verify before archiving.
+              </p>
+            ) : ledgerSyncing ? (
               <p className="customer-dialog-copy" role="status">Updating the latest balance…</p>
             ) : (dialog.balance ?? 0) > 0 && (
               <p className="customer-dialog-warning">
@@ -728,7 +817,7 @@ function CustomerDialog({
               <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
-              <button type="submit" className="customer-danger" disabled={saving || ledgerSyncing}>
+              <button type="submit" className="customer-danger" disabled={saving || ledgerSyncing || offline}>
                 {saving ? 'Archiving…' : 'Archive customer'}
               </button>
             </div>
@@ -767,7 +856,11 @@ function CustomerDialog({
               <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
-              <button type="submit" className="customer-primary" disabled={saving || duplicateName}>
+              <button
+                type="submit"
+                className="customer-primary"
+                disabled={saving || duplicateName || ledgerSyncing || offline}
+              >
                 {saving ? 'Saving…' : mode === 'edit' ? 'Save changes' : 'Add customer'}
               </button>
             </div>
@@ -786,6 +879,8 @@ function TransactionActionConfirmDialog({
   onCancel,
   onConfirm,
   saving,
+  offline,
+  stale,
 }) {
   const resultingBalance = transaction.transactionType === 'loan'
     ? ledgerBalance - transaction.amount
@@ -803,14 +898,19 @@ function TransactionActionConfirmDialog({
           <div><span>Customer</span><strong>{customer.name}</strong></div>
           <div><span>Amount</span><strong>{formatRupees(transaction.amount)}</strong></div>
           <div><span>Type</span><strong>{transaction.transactionType === 'loan' ? 'Udhaar' : 'Jama'}</strong></div>
-          <div><span>Resulting balance</span><strong className={`balance-badge balance-${resultingPresentation.tone}`}>{resultingPresentation.label}</strong></div>
+          <div>
+            <span>Resulting balance</span>
+            <strong className={`balance-badge balance-${resultingPresentation.tone}`}>
+              {stale ? 'Cached · ' : ''}{resultingPresentation.label}
+            </strong>
+          </div>
         </div>
         <div className="customer-dialog-actions">
           <button type="button" className="customer-secondary" onClick={onCancel}>Cancel</button>
           <button
             type="button"
             className="customer-primary"
-            disabled={saving}
+            disabled={saving || offline}
             onClick={onConfirm}
           >
             {saving ? 'Saving…' : actionLabel}
@@ -821,7 +921,15 @@ function TransactionActionConfirmDialog({
   )
 }
 
-function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClose, onAction }) {
+function TransactionHistoryDialog({
+  customer,
+  transactions,
+  ledgerBalance,
+  onClose,
+  onAction,
+  offline,
+  stale,
+}) {
   const [editingId, setEditingId] = useState(null)
   const [amount, setAmount] = useState('')
   const [transactionType, setTransactionType] = useState('loan')
@@ -889,6 +997,11 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
           <h2>{customer.name} transaction history</h2>
           <button type="button" className="customer-dialog-close" onClick={onClose} disabled={saving}>×</button>
         </div>
+        {stale && (
+          <p className="customer-dialog-copy" role="status">
+            Cached history and balances; reconnect to sync before making changes.
+          </p>
+        )}
         <div className="transaction-history-list">
           {transactions.length === 0 ? (
             <p className="customer-dialog-copy">No transactions yet.</p>
@@ -904,25 +1017,32 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
                 </div>
                 {editingId === transaction.id ? (
                   <div className="transaction-edit-fields">
-                    <select value={transactionType} onChange={(event) => setTransactionType(event.target.value)}>
+                    <select disabled={offline || saving} value={transactionType} onChange={(event) => setTransactionType(event.target.value)}>
                       <option value="loan">Udhaar</option>
                       <option value="repayment">Jama</option>
                     </select>
                     <input
                       type="number"
+                      disabled={offline || saving}
                       min="0.01"
                       step="0.01"
                       value={amount}
                       onChange={(event) => setAmount(event.target.value)}
                     />
-                    <button type="button" disabled={saving} onClick={() => void saveEdit(transaction)}>Save</button>
+                    <button type="button" disabled={offline || saving} onClick={() => void saveEdit(transaction)}>Save</button>
                     <button type="button" disabled={saving} onClick={() => setEditingId(null)}>Cancel</button>
                   </div>
                 ) : (
                   <div className="transaction-history-actions">
-                    <button type="button" disabled={!active || saving} onClick={() => beginEdit(transaction)}>Edit</button>
-                    <button type="button" disabled={!active || saving} onClick={() => void performAction('reverse', transaction)}>Reverse</button>
-                    <button type="button" disabled={!active || saving} onClick={() => void performAction('delete', transaction)}>Delete</button>
+                    <button type="button" disabled={!active || offline || saving} onClick={() => beginEdit(transaction)}>Edit</button>
+                    <button type="button" disabled={!active || offline || saving} onClick={() => void performAction('reverse', transaction)}>Reverse</button>
+                    <button
+                      type="button"
+                      disabled={!active || offline || saving}
+                      onClick={() => void performAction('delete', transaction)}
+                    >
+                      Delete
+                    </button>
                   </div>
                 )}
               </div>
@@ -940,6 +1060,8 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
           saving={saving}
           onCancel={() => setPendingAction(null)}
           onConfirm={() => void confirmPendingAction()}
+          offline={offline}
+          stale={stale}
         />
       )}
     </div>
@@ -960,6 +1082,15 @@ function App() {
   const [dataLoadError, setDataLoadError] = useState('')
   const [dataReload, setDataReload] = useState(0)
   const [ledgerSyncing, setLedgerSyncing] = useState(false)
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' || navigator.onLine,
+  )
+  const [hasCachedInbox, setHasCachedInbox] = useState(false)
+  const [ledgerDataStale, setLedgerDataStale] = useState(true)
+  const [activityDataStale, setActivityDataStale] = useState(true)
+  const [inboxUpdatedAt, setInboxUpdatedAt] = useState(null)
+  const [cachedActivity, setCachedActivity] = useState({})
+  const [cachedTodayCollection, setCachedTodayCollection] = useState(0)
   const [ledger, setLedger] = useState({})
   const [transactions, setTransactions] = useState([])
   const [customers, setCustomers] = useState([])
@@ -1044,6 +1175,22 @@ function App() {
     }, 4000)
   }
 
+  function requireOnlineForWrite() {
+    if (isOnline && navigator.onLine) return true
+    showNotice('You are offline. Reconnect before making changes.', 'warning')
+    return false
+  }
+
+  useEffect(() => {
+    const updateOnlineStatus = () => setIsOnline(navigator.onLine)
+    window.addEventListener('online', updateOnlineStatus)
+    window.addEventListener('offline', updateOnlineStatus)
+    return () => {
+      window.removeEventListener('online', updateOnlineStatus)
+      window.removeEventListener('offline', updateOnlineStatus)
+    }
+  }, [])
+
   useEffect(() => () => {
     window.clearTimeout(noticeTimeoutRef.current)
   }, [])
@@ -1063,7 +1210,7 @@ function App() {
   useEffect(() => {
     const query = debouncedCustomerSearch.trim()
     const requestId = ++messageSearchRequestIdRef.current
-    if (!authenticatedUserId || query.length < 2) {
+    if (!authenticatedUserId || !isOnline || query.length < 2) {
       setMessageSearchState({
         query,
         messages: [],
@@ -1112,7 +1259,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [authenticatedUserId, debouncedCustomerSearch, customers])
+  }, [authenticatedUserId, debouncedCustomerSearch, customers, isOnline])
 
   useEffect(() => {
     setLedger(buildLedger(allCustomers, transactions))
@@ -1137,8 +1284,10 @@ function App() {
 
   useEffect(() => {
     let active = true
-    const applyAuthUser = (user) => {
+    const applyAuthUser = (user, event) => {
       const userId = user?.id ?? null
+      const previousUserId = authUserIdRef.current
+      if (event === 'SIGNED_OUT' && previousUserId) clearInboxCache(previousUserId)
       if (authUserIdRef.current !== userId) {
         authUserIdRef.current = userId
         setShopProfile(null)
@@ -1164,14 +1313,43 @@ function App() {
         setMessagesLoading(true)
         setDataOwnerUserId(null)
         setDataLoadError('')
+        setHasCachedInbox(false)
+        setLedgerDataStale(true)
+        setActivityDataStale(true)
+        setInboxUpdatedAt(null)
+        setCachedActivity({})
+        setCachedTodayCollection(0)
         setActiveCustomerId(null)
         setMobileInboxOpen(whatsappV2NavigationEnabled)
+        if (userId) {
+          const cachedInbox = readInboxCache(userId)
+          if (cachedInbox) {
+            const activeCustomers = cachedInbox.customers.filter((customer) => !customer.archived)
+            setTransactions([])
+            setAllCustomers(cachedInbox.customers)
+            setCustomers(activeCustomers)
+            setLedger(cachedInbox.balances)
+            setCachedActivity(cachedInbox.activity)
+            setCachedTodayCollection(cachedInbox.summary.todayCollection ?? 0)
+            setInboxUpdatedAt(cachedInbox.updatedAt)
+            setHasCachedInbox(true)
+            setLedgerDataStale(true)
+            setActivityDataStale(true)
+            setDataOwnerUserId(userId)
+            setMessagesLoading(navigator.onLine)
+            setActiveCustomerId((current) =>
+              activeCustomers.some((customer) => customer.id === current)
+                ? current
+                : activeCustomers[0]?.id ?? null,
+            )
+          }
+        }
       }
       setAuthUser(user)
     }
 
     const subscription = subscribeToAuthChanges((event, session) => {
-      applyAuthUser(session?.user ?? null)
+      applyAuthUser(session?.user ?? null, event)
       setAuthLoading(false)
       setAuthLoadError('')
       if (event === 'PASSWORD_RECOVERY') setIsPasswordRecovery(true)
@@ -1232,6 +1410,15 @@ function App() {
   const archivedCustomers = allCustomers.filter((customer) => customer.archived)
   const collectionBreakdown = getCollectionBreakdown(customers, archivedCustomers, ledger)
   const todaySummary = buildTodaySummary(transactions)
+  const inboxActivity = useMemo(
+    () => getInboxActivity(allCustomers, messages),
+    [allCustomers, messages],
+  )
+  const inboxDataStale = !isOnline || ledgerSyncing || messagesLoading ||
+    ledgerDataStale || activityDataStale
+  const inboxTodayCollection = inboxDataStale && hasCachedInbox
+    ? cachedTodayCollection
+    : todaySummary.repaymentTotal
   const searchCustomerResults = searchCustomersByPriority(customers, customerSearch)
   const messageSearchQuery = messageSearchState.query
   const isMessageSearchFresh = messageSearchQuery === customerSearch.trim() &&
@@ -1271,6 +1458,8 @@ function App() {
     messageResults: visibleMessageSearchResults,
     customers,
     balances: ledger,
+    cachedActivity,
+    stale: inboxDataStale,
     messages,
     messagesLoading,
     messageSearchQuery,
@@ -1308,6 +1497,14 @@ function App() {
     if (!authenticatedUserId) return
 
     let active = true
+    if (!isOnline) {
+      setShopProfileUserId(authenticatedUserId)
+      setShopProfileError('')
+      return () => {
+        active = false
+      }
+    }
+
     getShopProfile(authenticatedUserId)
       .then((profile) => {
         if (!active) return
@@ -1325,12 +1522,25 @@ function App() {
     return () => {
       active = false
     }
-  }, [authenticatedUserId, shopProfileReload])
+  }, [authenticatedUserId, isOnline, shopProfileReload])
 
   useEffect(() => {
     if (!authenticatedUserId) return
 
+    if (!isOnline) {
+      setLedgerSyncing(false)
+      setDataOwnerUserId(authenticatedUserId)
+      if (hasCachedInbox) {
+        setDataLoadError('')
+      } else {
+        setDataLoadError('You are offline and no cached customer inbox is available.')
+      }
+      return undefined
+    }
+
     let active = true
+    setLedgerSyncing(true)
+    setDataLoadError('')
     Promise.all([getTransactions(), getCustomers(authenticatedUserId)])
       .then(async ([storedTransactions, storedCustomers]) => {
         if (!active) return
@@ -1348,25 +1558,56 @@ function App() {
         setDataOwnerUserId(authenticatedUserId)
         setDataLoadError('')
         setLedgerSyncing(false)
+        const activity = hasCachedInbox
+          ? cachedActivity
+          : getInboxActivity(storedCustomers, messagesRef.current)
+        const snapshot = createInboxCacheSnapshot({
+          userId: authenticatedUserId,
+          customers: storedCustomers,
+          balances: storedLedger,
+          activity,
+          summary: getInboxSummary(storedCustomers, storedLedger, storedTransactions),
+        })
+        writeInboxCache(snapshot)
+        setCachedActivity(activity)
+        setCachedTodayCollection(snapshot.summary.todayCollection)
+        setInboxUpdatedAt(snapshot.updatedAt)
+        setHasCachedInbox(true)
+        setLedgerDataStale(false)
+        if (activeCustomers.length === 0) {
+          setMessagesLoading(false)
+          setActivityDataStale(false)
+        }
       })
       .catch((error) => {
         if (!active) return
         console.error('Failed to load transactions:', error)
         setDataOwnerUserId(authenticatedUserId)
-        setDataLoadError('Could not load your customer ledger. Please retry.')
+        if (hasCachedInbox) {
+          setDataLoadError('')
+          setLedgerDataStale(true)
+          setMessagesLoading(false)
+        } else {
+          setDataLoadError('Could not load your customer ledger. Please retry.')
+        }
         setLedgerSyncing(false)
       })
 
     return () => {
       active = false
     }
-  }, [authenticatedUserId, dataReload])
+  }, [authenticatedUserId, dataReload, isOnline])
 
   useEffect(() => {
     if (!authenticatedUserId) return
     if (!customers.length) return
+    if (!isOnline || ledgerDataStale || ledgerSyncing) {
+      setMessagesLoading(false)
+      return undefined
+    }
 
     let active = true
+    setMessagesLoading(true)
     Promise.all([
       Promise.all(customers.map((customer) => getMessages(customer.id))),
       getUnassignedMessages(),
@@ -1385,18 +1626,33 @@ function App() {
           ),
         ])
         setMessagesLoading(false)
+        const activity = getInboxActivity(allCustomers, storedMessages)
+        setCachedActivity(activity)
+        const updatedAt = new Date().toISOString()
+        setInboxUpdatedAt(updatedAt)
+        setActivityDataStale(false)
+        const snapshot = createInboxCacheSnapshot({
+          userId: authenticatedUserId,
+          customers: allCustomers,
+          balances: ledger,
+          activity,
+          summary: getInboxSummary(allCustomers, ledger, transactions),
+          updatedAt,
+        })
+        writeInboxCache(snapshot)
       })
       .catch((error) => {
         if (!active) return
         console.error('Failed to load conversation history:', error)
-        showNotice('Could not load conversation history from the database.', 'error')
+        setActivityDataStale(true)
+        if (isOnline) showNotice('Could not load conversation history from the database.', 'error')
         setMessagesLoading(false)
       })
 
     return () => {
       active = false
     }
-  }, [authenticatedUserId, dataReload, customers])
+  }, [authenticatedUserId, dataReload, customers, isOnline, ledgerDataStale, ledgerSyncing])
 
   useEffect(() => {
     let active = true
@@ -1418,6 +1674,7 @@ function App() {
   function queueMessageWrite(write, failureMessage) {
     const queuedWrite = messageWrites.current
       .then(async () => {
+        if (!requireOnlineForWrite()) return false
         await write()
         return true
       })
@@ -1472,6 +1729,7 @@ function App() {
       showNotice('Could not log out. Please try again.', 'error')
       return error
     }
+    if (authenticatedUserId) clearInboxCache(authenticatedUserId)
     clearNotice()
     return null
   }
@@ -1699,6 +1957,7 @@ function App() {
   }
 
   async function saveCustomer({ id, name, phone }) {
+    if (!requireOnlineForWrite()) throw new Error('Reconnect before saving customer changes.')
     const trimmedName = name.trim()
     if (!trimmedName) throw new Error('Name is required.')
 
@@ -1808,6 +2067,7 @@ function App() {
   }
 
   async function archiveSelectedCustomer(customer) {
+    if (!requireOnlineForWrite()) return
     let archivedCustomer
     try {
       archivedCustomer = await archiveCustomer(customer.id, authenticatedUserId)
@@ -1833,6 +2093,7 @@ function App() {
   }
 
   async function restoreSelectedCustomer(customer) {
+    if (!requireOnlineForWrite()) return
     let restoredCustomer
     try {
       restoredCustomer = await restoreCustomer(customer.id, authenticatedUserId)
@@ -1859,6 +2120,7 @@ function App() {
   }
 
   async function handleRestoreCustomer(customer) {
+    if (!requireOnlineForWrite()) return
     try {
       await restoreSelectedCustomer(customer)
       setCustomerSearch('')
@@ -1870,6 +2132,7 @@ function App() {
 
   function sendMessage(text) {
     const draftKeyToClear = currentDraftKey
+    if (!requireOnlineForWrite()) return
     if (ledgerSyncing) {
       showNotice('Syncing your latest ledger. Please try again in a moment.', 'warning')
       return
@@ -1956,6 +2219,7 @@ function App() {
   }
 
   async function confirmCustomerIdentity(id, selectedCustomer) {
+    if (!requireOnlineForWrite()) return
     const identityMessage = messagesRef.current.find((message) => message.id === id)
     if (!identityMessage || identityMessage.status !== undefined) return
 
@@ -2076,6 +2340,7 @@ function App() {
   }
 
   function cancelCustomerIdentity(id) {
+    if (!requireOnlineForWrite()) return
     const identityMessage = messages.find((message) => message.id === id)
     if (!identityMessage || identityMessage.status !== undefined) return
     const cancelledMessage = {
@@ -2101,6 +2366,7 @@ function App() {
   }
 
   async function confirmEntry(id) {
+    if (!requireOnlineForWrite()) return
     const transaction = messages.find((message) => message.id === id)
     if (!transaction || transaction.status !== undefined || resolvedTransactions.current.has(id)) return
     resolvedTransactions.current.add(id)
@@ -2181,6 +2447,7 @@ function App() {
   }
 
   async function undoEntry(id) {
+    if (!requireOnlineForWrite()) return
     const transactionMessage = messages.find((message) => message.id === id)
     if (
       !transactionMessage ||
@@ -2229,6 +2496,7 @@ function App() {
   }
 
   async function handleTransactionAction(action, transaction, changes) {
+    if (!requireOnlineForWrite()) return
     try {
       if (action === 'edit') {
         await editTransaction(transaction.id, changes, authenticatedUserId)
@@ -2274,6 +2542,7 @@ function App() {
   }
 
   function cancelEntry(id) {
+    if (!requireOnlineForWrite()) return
     if (resolvedTransactions.current.has(id)) return
     const transaction = messages.find((message) => message.id === id)
     if (!transaction || transaction.status !== undefined) return
@@ -2294,6 +2563,7 @@ function App() {
   }
 
   function clearConversationHistory() {
+    if (!requireOnlineForWrite()) return
     if (!confirmConversationHistoryClear((message) => window.confirm(message))) return
 
     const recognition = recognitionRef.current
@@ -2444,10 +2714,10 @@ function App() {
     )
   }
   if (!authUser) return <AuthScreen />
-  if (shopProfileUserId !== authUser.id) {
+  if (shopProfileUserId !== authUser.id && !hasCachedInbox) {
     return <LoadingScreen message="Loading your shop profile…" />
   }
-  if (shopProfileError) {
+  if (shopProfileError && !hasCachedInbox) {
     return (
       <AccountErrorScreen
         title="Shop profile unavailable"
@@ -2461,7 +2731,7 @@ function App() {
       />
     )
   }
-  if (!shopProfile) {
+  if (!shopProfile && !hasCachedInbox) {
     return (
       <ShopProfileScreen
         user={authUser}
@@ -2506,23 +2776,35 @@ function App() {
             <InboxSummary
               totalToCollect={getOutstandingTotal(allCustomers, ledger)}
               advances={collectionBreakdown.advanceTotal}
-              todayCollection={todaySummary.repaymentTotal}
-              syncing={ledgerSyncing}
+              todayCollection={inboxTodayCollection}
+              syncing={ledgerSyncing || messagesLoading}
+              offline={!isOnline}
+              lastUpdated={inboxUpdatedAt}
+              stale={inboxDataStale}
             />
             <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
           </>
         ) : (
           <>
+            <InboxConnectionStatus
+              offline={!isOnline}
+              syncing={ledgerSyncing || messagesLoading}
+              lastUpdated={inboxUpdatedAt}
+              stale={inboxDataStale}
+            />
             <section className="ledger-overview">
               <div className="overview-copy">
                 <span className="eyebrow">TOTAL TO COLLECT</span>
                 <strong aria-live="polite">
-                  {ledgerSyncing ? 'Updating…' : formatRupees(getOutstandingTotal(allCustomers, ledger))}
+                  {getDisplayedBalanceLabel(
+                    { label: formatRupees(getOutstandingTotal(allCustomers, ledger)) },
+                    inboxDataStale,
+                  )}
                 </strong>
                 <div className="collection-breakdown" aria-label="Collection breakdown">
-                  <span>Active dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.activeDues)}</strong></span>
-                  <span>Archived dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.archivedDues)}</strong></span>
-                  <span>Advances <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.advanceTotal)}</strong></span>
+                  <span>Active dues <strong>{getDisplayedBalanceLabel({ label: formatRupees(collectionBreakdown.activeDues) }, inboxDataStale)}</strong></span>
+                  <span>Archived dues <strong>{getDisplayedBalanceLabel({ label: formatRupees(collectionBreakdown.archivedDues) }, inboxDataStale)}</strong></span>
+                  <span>Advances <strong>{getDisplayedBalanceLabel({ label: formatRupees(collectionBreakdown.advanceTotal) }, inboxDataStale)}</strong></span>
                 </div>
                 <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
               </div>
@@ -2541,6 +2823,7 @@ function App() {
             className="add-contact"
             aria-label="Add customer"
             title="Add customer"
+            disabled={!isOnline || ledgerSyncing}
             onClick={() => {
               setCustomerMenuId(null)
               setMobileCustomerMenuOpen(false)
@@ -2559,7 +2842,9 @@ function App() {
             const balancePresentation = whatsappV2NavigationEnabled
               ? getInboxBalancePresentation(ledger[customer.id] ?? 0)
               : getBalancePresentation(ledger[customer.id] ?? 0)
-            const lastActivity = getCustomerLastActivity(messages, customer.id)
+            const lastActivity = inboxDataStale
+              ? cachedActivity[customer.id] ?? inboxActivity[customer.id]
+              : inboxActivity[customer.id]
             return (
               <div className="customer-entry" key={customer.id}>
                 <button
@@ -2576,7 +2861,11 @@ function App() {
                     <span className="contact-name">{customer.name}</span>
                     {whatsappV2NavigationEnabled ? (
                       <span className="contact-activity">
-                        <span>{messagesLoading ? 'Loading activity…' : lastActivity.text}</span>
+                        <span>
+                          {messagesLoading && !cachedActivity[customer.id]
+                            ? 'Loading activity…'
+                            : lastActivity.text}
+                        </span>
                         <time>{lastActivity.time}</time>
                       </span>
                     ) : (
@@ -2587,7 +2876,7 @@ function App() {
                     className={`contact-amount balance-badge balance-${balancePresentation.tone}`}
                     aria-live="polite"
                   >
-                    {ledgerSyncing ? 'Updating…' : balancePresentation.label}
+                    {getDisplayedBalanceLabel(balancePresentation, inboxDataStale)}
                   </span>
                 </button>
                 <button
@@ -2606,7 +2895,7 @@ function App() {
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={ledgerSyncing}
+                      disabled={ledgerSyncing || !isOnline}
                       onClick={() => {
                         setCustomerMenuId(null)
                         setCustomerDialog({ mode: 'edit', customer })
@@ -2617,7 +2906,7 @@ function App() {
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={ledgerSyncing}
+                      disabled={ledgerSyncing || !isOnline}
                       onClick={() => {
                         setCustomerMenuId(null)
                         setCustomerDialog({
@@ -2649,13 +2938,14 @@ function App() {
               return (
                 <div key={customer.id}>
                   <span className="archived-customer-name">{customer.name}</span>
-                  {!ledgerSyncing && balance !== 0 && (
+                  {!inboxDataStale && balance !== 0 && (
                     <span className={`balance-badge balance-${balancePresentation.tone}`}>
                       {balancePresentation.label}
                     </span>
                   )}
                   <button
                     type="button"
+                    disabled={!isOnline}
                     onClick={() => void handleRestoreCustomer(customer)}
                   >
                     Restore / Unarchive
@@ -2667,9 +2957,9 @@ function App() {
         )}
 
         <footer className="sidebar-footer">
-          <Avatar initials={shopProfile.owner_name.trim().charAt(0).toUpperCase() || 'A'} color="brand" />
+          <Avatar initials={shopProfile?.owner_name?.trim()?.charAt(0).toUpperCase() || 'A'} color="brand" />
           <span className="account-footer-copy">
-            <strong>{shopProfile.shop_name}</strong>
+            <strong>{shopProfile?.shop_name ?? 'Your shop'}</strong>
             <small>{authUser.email}</small>
           </span>
           <button type="button" className="sidebar-logout" onClick={() => void handleLogout()}>
@@ -2692,6 +2982,7 @@ function App() {
               className="add-contact"
               aria-label="Add customer"
               title="Add customer"
+              disabled={!isOnline || ledgerSyncing}
               onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
             >
               <Icon name="plus" size={18} />
@@ -2706,8 +2997,11 @@ function App() {
           <InboxSummary
             totalToCollect={getOutstandingTotal(allCustomers, ledger)}
             advances={collectionBreakdown.advanceTotal}
-            todayCollection={todaySummary.repaymentTotal}
-            syncing={ledgerSyncing}
+            todayCollection={inboxTodayCollection}
+            syncing={ledgerSyncing || messagesLoading}
+            offline={!isOnline}
+            lastUpdated={inboxUpdatedAt}
+            stale={inboxDataStale}
           />
           <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
           <nav className="mobile-inbox-list" aria-label="Customers">
@@ -2717,7 +3011,9 @@ function App() {
             {!customerSearch.trim() && mobileVisibleCustomers.map((customer) => {
               const presentation = getCustomerPresentation(customer.name)
               const balancePresentation = getInboxBalancePresentation(ledger[customer.id] ?? 0)
-              const lastActivity = getCustomerLastActivity(messages, customer.id)
+              const lastActivity = inboxDataStale
+                ? cachedActivity[customer.id] ?? inboxActivity[customer.id]
+                : inboxActivity[customer.id]
               return (
                 <button
                   type="button"
@@ -2727,16 +3023,18 @@ function App() {
                     setActiveCustomerId(customer.id)
                     setMobileInboxOpen(false)
                   }}
-                  aria-label={`${customer.name}, ${balancePresentation.label}`}
+                  aria-label={`${customer.name}, ${getDisplayedBalanceLabel(balancePresentation, inboxDataStale)}`}
                 >
                   <Avatar initials={presentation.initials} color={presentation.color} />
                   <span className="mobile-inbox-copy">
                     <span className="mobile-inbox-name">{customer.name}</span>
                     <strong className={`balance-badge balance-${balancePresentation.tone}`}>
-                      {ledgerSyncing ? 'Updating…' : balancePresentation.label}
+                      {getDisplayedBalanceLabel(balancePresentation, inboxDataStale)}
                     </strong>
                     <span className="mobile-inbox-activity">
-                      {messagesLoading ? 'Loading activity…' : lastActivity.text}
+                      {messagesLoading && !cachedActivity[customer.id]
+                        ? 'Loading activity…'
+                        : lastActivity.text}
                     </span>
                   </span>
                   <time className="mobile-inbox-time">{lastActivity.time}</time>
@@ -2778,10 +3076,16 @@ function App() {
           <div className="chat-contact">
             <strong>{activeCustomer?.name ?? 'No customers yet'}</strong>
             <span className={`chat-header-balance balance-${activeBalancePresentation.tone}`}>
-              {ledgerSyncing ? 'Updating…' : activeBalancePresentation.label}
+              {getDisplayedBalanceLabel(activeBalancePresentation, inboxDataStale)}
             </span>
           </div>
-          <button className="reset-button" type="button" aria-label="Clear chat history" onClick={clearConversationHistory}>
+          <button
+            className="reset-button"
+            type="button"
+            aria-label="Clear chat history"
+            disabled={!isOnline || ledgerSyncing}
+            onClick={clearConversationHistory}
+          >
             <Icon name="reset" size={16} />
             <span>Clear history</span>
           </button>
@@ -2803,7 +3107,7 @@ function App() {
               className="reset-button"
               type="button"
               aria-label="Transaction history"
-              disabled={ledgerSyncing}
+              disabled={ledgerSyncing || !isOnline}
               onClick={() => setTransactionHistoryCustomerId(activeCustomer.id)}
             >
               <Icon name="book" size={16} />
@@ -2845,7 +3149,7 @@ function App() {
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!activeCustomer || ledgerSyncing}
+                  disabled={!activeCustomer || ledgerSyncing || !isOnline}
                   onClick={() => {
                     setMobileActionMenuOpen(false)
                     if (activeCustomer) setTransactionHistoryCustomerId(activeCustomer.id)
@@ -2966,7 +3270,7 @@ function App() {
                           <span>{customer.name}</span>
                           <button
                             type="button"
-                            disabled={ledgerSyncing}
+                            disabled={ledgerSyncing || !isOnline}
                             onClick={() => {
                               void handleRestoreCustomer(customer)
                             }}
@@ -2990,6 +3294,7 @@ function App() {
                   )}
                   <button
                     type="button"
+                    disabled={!isOnline || ledgerSyncing}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       setCustomerDialog({ mode: 'create', customer: null })
@@ -2999,7 +3304,7 @@ function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={!activeCustomer || ledgerSyncing}
+                    disabled={!activeCustomer || ledgerSyncing || !isOnline}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       setCustomerDialog({ mode: 'edit', customer: activeCustomer })
@@ -3009,7 +3314,7 @@ function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={!activeCustomer || ledgerSyncing}
+                    disabled={!activeCustomer || ledgerSyncing || !isOnline}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       setCustomerDialog({
@@ -3034,6 +3339,7 @@ function App() {
                   </button>
                   <button
                     type="button"
+                    disabled={!isOnline || ledgerSyncing}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       void clearConversationHistory()
@@ -3136,7 +3442,7 @@ function App() {
           onVoice={startVoiceInput}
           listening={listening}
           voiceAvailable={Boolean(SpeechRecognition)}
-          disabled={!activeCustomer}
+          disabled={!activeCustomer || !isOnline}
         />
         <div className="bottom-caption">A little clarity for every udhaar.</div>
       </section>
@@ -3148,6 +3454,7 @@ function App() {
           onSave={saveCustomer}
           onArchive={archiveSelectedCustomer}
           ledgerSyncing={ledgerSyncing}
+          offline={!isOnline}
           existingCustomers={allCustomers}
         />
       )}
@@ -3160,6 +3467,8 @@ function App() {
           ledgerBalance={ledger[transactionHistoryCustomer.id] ?? 0}
           onClose={() => setTransactionHistoryCustomerId(null)}
           onAction={handleTransactionAction}
+          offline={!isOnline}
+          stale={inboxDataStale}
         />
       )}
     </main>

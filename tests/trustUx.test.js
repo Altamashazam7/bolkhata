@@ -61,7 +61,7 @@ test('history reverse and delete actions use an in-app confirmation modal', () =
   assert.match(historySource, /actionInProgressRef\.current = false/)
   assert.match(historySource, /<TransactionActionConfirmDialog[\s\S]*?saving=\{saving\}/)
   assert.match(actionDialogSource, /onConfirm,\s*saving,/)
-  assert.match(actionDialogSource, /disabled=\{saving\}/)
+  assert.match(actionDialogSource, /disabled=\{saving \|\| offline\}/)
 })
 
 test('customer selection has a hydrated-candidate fallback and never blocks on alias writes', () => {
@@ -78,5 +78,5 @@ test('customer selection has a hydrated-candidate fallback and never blocks on a
 test('active chat header shows owed, advance, or settled balance', () => {
   assert.match(appSource, /const activeBalancePresentation = getBalancePresentation/)
   assert.match(appSource, /chat-header-balance balance-\$\{activeBalancePresentation\.tone\}/)
-  assert.match(appSource, /activeBalancePresentation\.label/)
+  assert.match(appSource, /getDisplayedBalanceLabel\(activeBalancePresentation, inboxDataStale\)/)
 })
