@@ -310,6 +310,143 @@
   color: #8c9890;
 }
 
+.unified-search-results {
+  display: grid;
+  gap: 12px;
+  padding: 4px 8px 14px;
+}
+
+.unified-search-group {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.unified-search-group h2 {
+  margin: 4px 2px 0;
+  color: #65736a;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.unified-search-customer-result,
+.unified-search-message-result {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 5px;
+  padding: 9px 10px;
+  color: #293a30;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #e3eae4;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.unified-search-customer-result:hover,
+.unified-search-message-result:hover {
+  background: #f5f8f5;
+  border-color: #b8c9bc;
+}
+
+.unified-search-customer-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.unified-search-customer-main > strong,
+.unified-search-message-result > strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #263a2e;
+  font-size: 13px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unified-search-customer-main .balance-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.unified-search-activity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #5f6e64;
+  font-size: 11px;
+}
+
+.unified-search-activity > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unified-search-activity time,
+.unified-search-message-result time {
+  flex: 0 0 auto;
+  color: #5f6e64;
+  font-size: 10px;
+}
+
+.unified-search-message-result > span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #425348;
+  font-size: 12px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.unified-search-message-result time {
+  justify-self: end;
+}
+
+.unified-search-status,
+.unified-search-error {
+  margin: 4px 2px;
+  color: #5f6e64;
+  font-size: 12px;
+}
+
+.unified-search-error {
+  color: #991b1b;
+}
+
+.unified-search-more {
+  min-height: 40px;
+  color: #145438;
+  background: #f1f6f2;
+  border: 1px solid #b8c9bc;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.unified-search-more:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.unified-search-input:focus-within {
+  border-color: #17613c;
+  box-shadow: 0 0 0 2px rgb(23 97 60 / 16%);
+}
+
 .customer-list-empty {
   margin: 12px;
   color: #849189;
@@ -1151,6 +1288,15 @@
   display: flex;
   align-items: flex-end;
   gap: 8px;
+}
+
+.message-search-target {
+  scroll-margin-block: 48px;
+}
+
+.message-search-target .message-bubble {
+  outline: 3px solid #d97706;
+  outline-offset: 3px;
 }
 
 .message-user {
@@ -2013,6 +2159,19 @@
     color: #293a30;
     font-size: 18px;
     font-weight: 700;
+  }
+
+  .mobile-inbox-search {
+    min-height: 46px;
+    flex: 0 0 auto;
+    margin: 8px 12px 4px;
+    background: #f8faf8;
+  }
+
+  .mobile-inbox-search input {
+    min-height: 44px;
+    height: 44px;
+    font-size: 16px;
   }
 
   .mobile-inbox-list {

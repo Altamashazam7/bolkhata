@@ -24,9 +24,12 @@ import {
 } from './services/customerService.js'
 import {
   clearMessages,
+  getMessageContext,
   getMessages,
   getUnassignedMessages,
+  MAX_MESSAGE_SEARCH_RESULTS,
   saveMessages,
+  searchMessages,
   updateMessage,
 } from './services/messageService.js'
 import {
@@ -80,6 +83,11 @@ import {
   getInboxBalancePresentation,
   sortInboxCustomers,
 } from './inbox.js'
+import {
+  getMessageSearchSnippet,
+  mergeMessageContext,
+  searchCustomersByPriority,
+} from './unifiedSearch.js'
 import './App.css'
 
 const whatsappV2NavigationEnabled =
@@ -201,6 +209,131 @@ function InboxFilters({ selectedFilter, onSelect }) {
         </button>
       ))}
     </div>
+  )
+}
+
+function UnifiedSearchInput({ query, onChange, inputRef, mobile = false }) {
+  return (
+    <label className={`customer-search unified-search-input ${mobile ? 'mobile-inbox-search' : ''}`}>
+      <Icon name="search" size={16} />
+      <input
+        ref={inputRef}
+        type="search"
+        value={query}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder="Search customers and messages"
+        aria-label="Search customers and messages"
+        autoComplete="off"
+      />
+    </label>
+  )
+}
+
+function UnifiedSearchResults({
+  query,
+  customerResults,
+  messageResults,
+  customers,
+  balances,
+  messages,
+  messagesLoading,
+  messageSearchQuery,
+  messageSearchLoading,
+  messageSearchDebouncing,
+  messageSearchError,
+  messageSearchHasMore,
+  onLoadMore,
+  onSelectCustomer,
+  onSelectMessage,
+}) {
+  const activeCustomersById = new Map(customers.map((customer) => [customer.id, customer]))
+  const matchingMessages = messageResults.filter((message) =>
+    activeCustomersById.has(message.customerId),
+  )
+  const normalizedQuery = query.trim()
+
+  if (!normalizedQuery) return null
+
+  return (
+    <section className="unified-search-results" aria-label="Search results" aria-live="polite">
+      {customerResults.length > 0 && (
+        <div className="unified-search-group">
+          <h2>Customers</h2>
+          {customerResults.map(({ customer }) => {
+            const balance = getInboxBalancePresentation(balances[customer.id] ?? 0)
+            const lastActivity = getCustomerLastActivity(messages, customer.id)
+            return (
+              <button
+                key={customer.id}
+                type="button"
+                className="unified-search-customer-result"
+                onClick={() => onSelectCustomer(customer)}
+                aria-label={`${customer.name}, ${balance.label}, ${lastActivity.text}`}
+              >
+                <span className="unified-search-customer-main">
+                  <strong>{customer.name}</strong>
+                  <span className={`balance-badge balance-${balance.tone}`}>{balance.label}</span>
+                </span>
+                <span className="unified-search-activity">
+                  <span>{messagesLoading ? 'Loading activity…' : lastActivity.text}</span>
+                  <time>{lastActivity.time}</time>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {matchingMessages.length > 0 && (
+        <div className="unified-search-group">
+          <h2>Messages</h2>
+          {matchingMessages.map((message) => {
+            const customer = activeCustomersById.get(message.customerId)
+            const snippet = getMessageSearchSnippet(message.text)
+            return (
+              <button
+                key={message.id}
+                type="button"
+                className="unified-search-message-result"
+                onClick={() => onSelectMessage(message)}
+                aria-label={`Message for ${customer.name}: ${snippet}`}
+              >
+                <strong>{customer.name}</strong>
+                <span>{snippet}</span>
+                <time>{message.time}</time>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {(messageSearchDebouncing || messageSearchLoading ||
+        (normalizedQuery.length >= 2 && messageSearchQuery !== normalizedQuery)) && (
+        <p className="unified-search-status" role="status">Searching messages…</p>
+      )}
+      {normalizedQuery.length < 2 && (
+        <p className="unified-search-status">Enter at least 2 characters to search messages.</p>
+      )}
+      {messageSearchError && (
+        <p className="unified-search-error" role="alert">{messageSearchError}</p>
+      )}
+      {!customerResults.length && !matchingMessages.length &&
+        !messageSearchDebouncing && !messageSearchLoading &&
+        normalizedQuery.length >= 2 && messageSearchQuery === normalizedQuery &&
+        !messageSearchError && (
+          <p className="unified-search-status">No matching customers or messages.</p>
+        )}
+      {messageSearchHasMore && (
+        <button
+          type="button"
+          className="unified-search-more"
+          onClick={onLoadMore}
+          disabled={messageSearchLoading}
+        >
+          {messageSearchLoading ? 'Loading…' : 'Load more messages'}
+        </button>
+      )}
+    </section>
   )
 }
 
@@ -358,6 +491,7 @@ function MessageBubble({
   onCreateCustomer,
   onEditInHistory,
   availableCustomers,
+  isSearchTarget = false,
 }) {
   const isAssistant = message.role === 'assistant'
   const balancePresentation = message.balance
@@ -365,7 +499,10 @@ function MessageBubble({
     : null
 
   return (
-    <div className={`message-row ${isAssistant ? 'message-assistant' : 'message-user'}`}>
+    <div
+      id={`conversation-message-${message.id}`}
+      className={`message-row ${isAssistant ? 'message-assistant' : 'message-user'} ${isSearchTarget ? 'message-search-target' : ''}`}
+    >
       {isAssistant && <Avatar initials="B" color="brand" size="tiny" />}
       <div className={`message-bubble ${isAssistant ? 'bubble-assistant' : 'bubble-user'}`}>
         {message.kind === 'confirmation' ? (
@@ -805,6 +942,7 @@ function TransactionHistoryDialog({ customer, transactions, ledgerBalance, onClo
 
 function App() {
   const [authUser, setAuthUser] = useState(null)
+  const authenticatedUserId = authUser?.id
   const [authLoading, setAuthLoading] = useState(true)
   const [authLoadError, setAuthLoadError] = useState('')
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false)
@@ -830,6 +968,16 @@ function App() {
   const [transactionHistoryCustomerId, setTransactionHistoryCustomerId] = useState(null)
   const [customerMenuId, setCustomerMenuId] = useState(null)
   const [customerSearch, setCustomerSearch] = useState('')
+  const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState('')
+  const [messageSearchState, setMessageSearchState] = useState({
+    query: '',
+    messages: [],
+    nextOffset: 0,
+    hasMore: false,
+    loading: false,
+    error: '',
+  })
+  const [searchTargetMessageId, setSearchTargetMessageId] = useState(null)
   const [mobileCustomerMenuOpen, setMobileCustomerMenuOpen] = useState(false)
   const [mobileActionMenuOpen, setMobileActionMenuOpen] = useState(false)
   const [messages, setMessages] = useState(initialMessages)
@@ -838,6 +986,8 @@ function App() {
   const [pdfExporting, setPdfExporting] = useState(false)
   const [undoNow, setUndoNow] = useState(() => Date.now())
   const messagesContainerRef = useRef(null)
+  const mobileSearchInputRef = useRef(null)
+  const messageSearchRequestIdRef = useRef(0)
   const customerScrollPositionsRef = useRef(new Map())
   const scrollCustomerIdRef = useRef(activeCustomerId)
   const previousConversationRef = useRef({
@@ -896,6 +1046,68 @@ function App() {
   }, [messages])
 
   useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedCustomerSearch(customerSearch.trim()),
+      250,
+    )
+    return () => window.clearTimeout(timer)
+  }, [customerSearch])
+
+  useEffect(() => {
+    const query = debouncedCustomerSearch.trim()
+    const requestId = ++messageSearchRequestIdRef.current
+    if (!authenticatedUserId || query.length < 2) {
+      setMessageSearchState({
+        query,
+        messages: [],
+        nextOffset: 0,
+        hasMore: false,
+        loading: false,
+        error: '',
+      })
+      return undefined
+    }
+
+    let active = true
+    setMessageSearchState({
+      query,
+      messages: [],
+      nextOffset: 0,
+      hasMore: false,
+      loading: true,
+      error: '',
+    })
+    searchMessages(query, { customerIds: customers.map(({ id }) => id) })
+      .then((page) => {
+        if (!active || requestId !== messageSearchRequestIdRef.current) return
+        setMessageSearchState({
+          query,
+          messages: page.messages,
+          nextOffset: page.nextOffset,
+          hasMore: page.hasMore && page.nextOffset < MAX_MESSAGE_SEARCH_RESULTS,
+          loading: false,
+          error: '',
+        })
+      })
+      .catch((error) => {
+        if (!active || requestId !== messageSearchRequestIdRef.current) return
+        console.error('Failed to search conversation messages:', error)
+        setMessageSearchState({
+          query,
+          messages: [],
+          nextOffset: 0,
+          hasMore: false,
+          loading: false,
+          error: 'Could not search messages. Please retry.',
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authenticatedUserId, debouncedCustomerSearch, customers])
+
+  useEffect(() => {
     setLedger(buildLedger(allCustomers, transactions))
   }, [allCustomers, transactions])
 
@@ -929,6 +1141,16 @@ function App() {
         setCustomers([])
         setAllCustomers([])
         setCustomerSearch('')
+        setDebouncedCustomerSearch('')
+        setMessageSearchState({
+          query: '',
+          messages: [],
+          nextOffset: 0,
+          hasMore: false,
+          loading: false,
+          error: '',
+        })
+        setSearchTargetMessageId(null)
         setTransactionHistoryCustomerId(null)
         setLedger({})
         setMessages(initialMessages)
@@ -983,12 +1205,24 @@ function App() {
     parserContactsRef.current = parserContacts
   }, [parserContacts])
 
-  const authenticatedUserId = authUser?.id
   const activeCustomer = customers.find((customer) => customer.id === activeCustomerId) ??
     null
   const archivedCustomers = allCustomers.filter((customer) => customer.archived)
   const collectionBreakdown = getCollectionBreakdown(customers, archivedCustomers, ledger)
   const todaySummary = buildTodaySummary(transactions)
+  const searchCustomerResults = searchCustomersByPriority(customers, customerSearch)
+  const messageSearchQuery = messageSearchState.query
+  const isMessageSearchFresh = messageSearchQuery === customerSearch.trim() &&
+    debouncedCustomerSearch === customerSearch.trim()
+  const visibleMessageSearchResults = isMessageSearchFresh
+    ? messageSearchState.messages
+    : []
+  const visibleMessageSearchError = isMessageSearchFresh ? messageSearchState.error : ''
+  const visibleMessageSearchHasMore = isMessageSearchFresh &&
+    messageSearchState.hasMore &&
+    messageSearchState.nextOffset < MAX_MESSAGE_SEARCH_RESULTS
+  const messageSearchDebouncing = customerSearch.trim().length >= 2 &&
+    debouncedCustomerSearch !== customerSearch.trim()
   const searchedCustomers = filterCustomers(customers, customerSearch)
   const visibleCustomers = sortInboxCustomers(
     filterInboxCustomers(searchedCustomers, ledger, inboxFilter),
@@ -1009,6 +1243,23 @@ function App() {
     messages,
     activeCustomerId,
   )
+  const unifiedSearchResultsProps = {
+    query: customerSearch,
+    customerResults: searchCustomerResults,
+    messageResults: visibleMessageSearchResults,
+    customers,
+    balances: ledger,
+    messages,
+    messagesLoading,
+    messageSearchQuery,
+    messageSearchLoading: isMessageSearchFresh && messageSearchState.loading,
+    messageSearchDebouncing,
+    messageSearchError: visibleMessageSearchError,
+    messageSearchHasMore: visibleMessageSearchHasMore,
+    onLoadMore: loadMoreUnifiedSearchMessages,
+    onSelectCustomer: openCustomerSearchResult,
+    onSelectMessage: openMessageSearchResult,
+  }
 
   useEffect(() => {
     if (!authenticatedUserId) return
@@ -1256,6 +1507,15 @@ function App() {
     previousConversationRef.current = { customerId: activeCustomerId, lastMessageId }
   }, [activeCustomerId, messages, messagesLoading])
 
+  useEffect(() => {
+    if (!searchTargetMessageId || messagesLoading) return
+    const target = document.getElementById(`conversation-message-${searchTargetMessageId}`)
+    if (!target || !messagesContainerRef.current?.contains(target)) return
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const timer = window.setTimeout(() => setSearchTargetMessageId(null), 3000)
+    return () => window.clearTimeout(timer)
+  }, [searchTargetMessageId, visibleMessages, messagesLoading])
+
   function rememberCustomerScrollPosition() {
     if (messagesLoading || !activeCustomerId || !messagesContainerRef.current) return
     saveCustomerScrollPosition(
@@ -1264,6 +1524,102 @@ function App() {
       activeCustomerId,
       messagesContainerRef.current.scrollTop,
     )
+  }
+
+  async function loadMoreUnifiedSearchMessages() {
+    const query = customerSearch.trim()
+    if (
+      query.length < 2 ||
+      query !== debouncedCustomerSearch ||
+      messageSearchState.loading ||
+      !messageSearchState.hasMore ||
+      messageSearchState.nextOffset >= MAX_MESSAGE_SEARCH_RESULTS
+    ) {
+      return
+    }
+
+    const requestId = ++messageSearchRequestIdRef.current
+    const offset = messageSearchState.nextOffset
+    setMessageSearchState((current) => ({ ...current, loading: true, error: '' }))
+    try {
+      const page = await searchMessages(query, {
+        offset,
+        customerIds: customers.map(({ id }) => id),
+      })
+      if (
+        requestId !== messageSearchRequestIdRef.current ||
+        customerSearch.trim() !== query
+      ) {
+        return
+      }
+      setMessageSearchState((current) => {
+        if (current.query !== query) return current
+        const byId = new Map(current.messages.map((message) => [message.id, message]))
+        for (const message of page.messages) byId.set(message.id, message)
+        const nextOffset = offset + page.messages.length
+        return {
+          ...current,
+          messages: [...byId.values()],
+          nextOffset,
+          hasMore: page.hasMore && nextOffset < MAX_MESSAGE_SEARCH_RESULTS,
+          loading: false,
+          error: '',
+        }
+      })
+    } catch (error) {
+      if (requestId !== messageSearchRequestIdRef.current) return
+      console.error('Failed to load more conversation search results:', error)
+      setMessageSearchState((current) => ({
+        ...current,
+        loading: false,
+        error: 'Could not load more messages. Please retry.',
+      }))
+    }
+  }
+
+  function openCustomerSearchResult(customer) {
+    if (!customers.some((entry) => entry.id === customer.id)) {
+      showNotice('This customer is no longer available in the inbox.', 'error')
+      return
+    }
+    rememberCustomerScrollPosition()
+    setActiveCustomerId(customer.id)
+    setMobileInboxOpen(false)
+    setMobileCustomerMenuOpen(false)
+    setCustomerSearch('')
+  }
+
+  async function openMessageSearchResult(message) {
+    const customer = customers.find((entry) => entry.id === message.customerId)
+    if (!customer) {
+      showNotice('This customer is no longer available in the inbox.', 'error')
+      return
+    }
+
+    rememberCustomerScrollPosition()
+    setActiveCustomerId(customer.id)
+    setMobileInboxOpen(false)
+    setMobileCustomerMenuOpen(false)
+    setCustomerSearch('')
+
+    if (messagesRef.current.some((entry) => entry.id === message.id)) {
+      setSearchTargetMessageId(message.id)
+      return
+    }
+
+    try {
+      const contextMessages = await getMessageContext(customer.id, message.sequence)
+      if (!contextMessages.some((entry) => entry.id === message.id)) {
+        throw new Error('The matching message was not present in the loaded context.')
+      }
+      const mergedMessages = mergeMessageContext(messagesRef.current, contextMessages)
+      messagesRef.current = mergedMessages
+      setMessages(mergedMessages)
+      setSearchTargetMessageId(message.id)
+    } catch (error) {
+      console.error('Failed to open the matching conversation message:', error)
+      showNotice('Could not open the matching message. Please retry.', 'error')
+    }
   }
 
   function addAssistantMessage(message, customerId = activeCustomerId) {
@@ -2144,16 +2500,7 @@ function App() {
           </>
         )}
 
-        <label className="customer-search">
-          <Icon name="search" size={16} />
-          <input
-            type="search"
-            value={customerSearch}
-            onChange={(event) => setCustomerSearch(event.target.value)}
-            placeholder="Search name, alias, or phone"
-            aria-label="Search customers"
-          />
-        </label>
+        <UnifiedSearchInput query={customerSearch} onChange={setCustomerSearch} />
 
         <div className="contact-heading">
           <span>{whatsappV2NavigationEnabled ? 'CUSTOMER INBOX' : 'YOUR CHATS'}</span>
@@ -2172,7 +2519,10 @@ function App() {
           </button>
         </div>
         <nav className="contact-list" aria-label="Chats">
-          {visibleCustomers.map((customer) => {
+          {customerSearch.trim() && (
+            <UnifiedSearchResults {...unifiedSearchResultsProps} />
+          )}
+          {!customerSearch.trim() && visibleCustomers.map((customer) => {
             const presentation = getCustomerPresentation(customer.name)
             const balancePresentation = whatsappV2NavigationEnabled
               ? getInboxBalancePresentation(ledger[customer.id] ?? 0)
@@ -2252,7 +2602,7 @@ function App() {
               </div>
             )
           })}
-          {visibleCustomers.length === 0 && (
+          {!customerSearch.trim() && visibleCustomers.length === 0 && (
             <p className="customer-list-empty">
               {allCustomers.length === 0 ? 'No customers yet.' : 'No matching customers.'}
             </p>
@@ -2315,6 +2665,12 @@ function App() {
               <Icon name="plus" size={18} />
             </button>
           </header>
+          <UnifiedSearchInput
+            query={customerSearch}
+            onChange={setCustomerSearch}
+            inputRef={mobileSearchInputRef}
+            mobile
+          />
           <InboxSummary
             totalToCollect={getOutstandingTotal(allCustomers, ledger)}
             advances={collectionBreakdown.advanceTotal}
@@ -2323,7 +2679,10 @@ function App() {
           />
           <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
           <nav className="mobile-inbox-list" aria-label="Customers">
-            {mobileVisibleCustomers.map((customer) => {
+            {customerSearch.trim() && (
+              <UnifiedSearchResults {...unifiedSearchResultsProps} />
+            )}
+            {!customerSearch.trim() && mobileVisibleCustomers.map((customer) => {
               const presentation = getCustomerPresentation(customer.name)
               const balancePresentation = getInboxBalancePresentation(ledger[customer.id] ?? 0)
               const lastActivity = getCustomerLastActivity(messages, customer.id)
@@ -2352,7 +2711,7 @@ function App() {
                 </button>
               )
             })}
-            {mobileVisibleCustomers.length === 0 && (
+            {!customerSearch.trim() && mobileVisibleCustomers.length === 0 && (
               <div className="mobile-inbox-empty">
                 <strong>{customers.length ? 'No matching customers' : 'No customers yet'}</strong>
                 {!customers.length && (
@@ -2493,7 +2852,12 @@ function App() {
                   role="menuitem"
                   onClick={() => {
                     setMobileActionMenuOpen(false)
-                    setMobileCustomerMenuOpen(true)
+                    if (whatsappV2NavigationEnabled) {
+                      setMobileInboxOpen(true)
+                      window.requestAnimationFrame(() => mobileSearchInputRef.current?.focus())
+                    } else {
+                      setMobileCustomerMenuOpen(true)
+                    }
                   }}
                 >
                   Search customers
@@ -2706,6 +3070,7 @@ function App() {
               <MessageBubble
                 key={message.id}
                 message={message}
+                isSearchTarget={message.id === searchTargetMessageId}
                 availableCustomers={customers}
                 onConfirm={confirmEntry}
                 onCancel={cancelEntry}

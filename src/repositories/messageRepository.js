@@ -1,19 +1,13 @@
 import { supabase } from '../lib/supabase.js'
 import { getAuthenticatedUserId } from '../lib/currentUser.js'
+import { mapMessage } from './messageRecord.js'
+import {
+  createMessageSearchRepository,
+  MESSAGE_SEARCH_MAX_OFFSET,
+  MESSAGE_SEARCH_PAGE_SIZE,
+} from './messageSearchRepository.js'
 
-function mapMessage(row) {
-  return {
-    ...row.content,
-    id: row.id,
-    sequence: row.sequence,
-    role: row.role,
-    customerId: row.customer_id,
-    time: new Date(row.created_at).toLocaleTimeString('en-IN', {
-      hour: 'numeric',
-      minute: '2-digit',
-    }),
-  }
-}
+export { MESSAGE_SEARCH_MAX_OFFSET, MESSAGE_SEARCH_PAGE_SIZE }
 
 function getMessageContent(message) {
   const content = { ...message }
@@ -34,76 +28,88 @@ function toMessageRow(message) {
   }
 }
 
-export const messageRepository = {
-  async getLast(limit = 100, customerId) {
-    if (!customerId) {
-      throw new Error('A customer ID is required to load a customer conversation.')
-    }
-    let query = supabase
-      .from('messages')
-      .select('id, sequence, role, content, created_at, customer_id')
-      .order('sequence', { ascending: false })
-      .limit(limit)
+export function createMessageRepository({
+  client,
+  authenticateUser = getAuthenticatedUserId,
+}) {
+  const searchRepository = createMessageSearchRepository({ client })
+  return {
+    async getLast(limit = 100, customerId) {
+      if (!customerId) {
+        throw new Error('A customer ID is required to load a customer conversation.')
+      }
+      const { data, error } = await client
+        .from('messages')
+        .select('id, sequence, role, content, created_at, customer_id')
+        .eq('customer_id', customerId)
+        .order('sequence', { ascending: false })
+        .limit(limit)
 
-    query = query.eq('customer_id', customerId)
+      if (error) throw error
+      return data.reverse().map(mapMessage)
+    },
 
-    const { data, error } = await query
+    async getUnassigned(limit = 100) {
+      const { data, error } = await client
+        .from('messages')
+        .select('id, sequence, role, content, created_at, customer_id')
+        .is('customer_id', null)
+        .order('sequence', { ascending: false })
+        .limit(limit)
 
-    if (error) throw error
+      if (error) throw error
+      return data.reverse().map(mapMessage)
+    },
 
-    return data.reverse().map(mapMessage)
-  },
+    searchText(query, options) {
+      return searchRepository.searchText(query, options)
+    },
 
-  async getUnassigned(limit = 100) {
-    const { data, error } = await supabase
-      .from('messages')
-      .select('id, sequence, role, content, created_at, customer_id')
-      .is('customer_id', null)
-      .order('sequence', { ascending: false })
-      .limit(limit)
+    getContext(customerId, sequence) {
+      return searchRepository.getContext(customerId, sequence)
+    },
 
-    if (error) throw error
-    return data.reverse().map(mapMessage)
-  },
+    async createMany(messages, expectedUserId) {
+      if (!messages.length) return
 
-  async createMany(messages, expectedUserId) {
-    if (!messages.length) return
+      const userId = await authenticateUser(expectedUserId)
+      const { error } = await client
+        .from('messages')
+        .insert(messages.map((message) => ({
+          ...toMessageRow(message),
+          user_id: userId,
+        })))
 
-    const userId = await getAuthenticatedUserId(expectedUserId)
-    const { error } = await supabase
-      .from('messages')
-      .insert(messages.map((message) => ({
-        ...toMessageRow(message),
-        user_id: userId,
-      })))
+      if (error) throw error
+    },
 
-    if (error) throw error
-  },
+    async update(message, expectedUserId) {
+      const userId = await authenticateUser(expectedUserId)
+      const { error } = await client
+        .from('messages')
+        .update({
+          customer_id: message.customerId ?? null,
+          content: getMessageContent(message),
+        })
+        .eq('id', message.id)
+        .eq('user_id', userId)
+        .select('id')
+        .single()
 
-  async update(message, expectedUserId) {
-    const userId = await getAuthenticatedUserId(expectedUserId)
-    const { error } = await supabase
-      .from('messages')
-      .update({
-        customer_id: message.customerId ?? null,
-        content: getMessageContent(message),
-      })
-      .eq('id', message.id)
-      .eq('user_id', userId)
-      .select('id')
-      .single()
+      if (error) throw error
+    },
 
-    if (error) throw error
-  },
+    async clearAll(expectedUserId) {
+      const userId = await authenticateUser(expectedUserId)
+      const { error } = await client
+        .from('messages')
+        .delete()
+        .eq('user_id', userId)
+        .not('id', 'is', null)
 
-  async clearAll(expectedUserId) {
-    const userId = await getAuthenticatedUserId(expectedUserId)
-    const { error } = await supabase
-      .from('messages')
-      .delete()
-      .eq('user_id', userId)
-      .not('id', 'is', null)
-
-    if (error) throw error
-  },
+      if (error) throw error
+    },
+  }
 }
+
+export const messageRepository = createMessageRepository({ client: supabase })
