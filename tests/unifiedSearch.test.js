@@ -176,7 +176,7 @@ test('message navigation loads only bounded context around the selected sequence
   ))
 })
 
-test('message result navigation loads context, targets the message element, and scrolls it into view', async () => {
+test('message search highlights targets across desktop and mobile, restarts searches, and fades after four seconds', async () => {
   const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
   const styles = await readFile(new URL('../src/App.css', import.meta.url), 'utf8')
   const searchMigration = await readFile(
@@ -187,9 +187,18 @@ test('message result navigation loads context, targets the message element, and 
   assert.match(appSource, /getMessageContext\(customer\.id, message\.sequence\)/)
   assert.match(appSource, /id=\{`conversation-message-\$\{message\.id\}`\}/)
   assert.match(appSource, /target\.scrollIntoView\(\{ behavior: 'smooth', block: 'center' \}\)/)
-  assert.match(appSource, /setSearchTargetMessageId\(null\), 3000/)
+  assert.match(appSource, /setSearchHighlight\(\{ id: message\.id, requestId \}\)/)
+  assert.match(appSource, /requestId !== searchHighlightRequestRef\.current/)
+  assert.match(appSource, /current\?\.requestId === requestId \? null : current/)
+  assert.match(appSource, /\}, 4000\)/)
+  assert.match(appSource, /key=\{message\.id === searchHighlight\?\.id[\s\S]*\? `\$\{message\.id\}-\$\{searchHighlight\.requestId\}`[\s\S]*: message\.id\}/)
+  assert.match(appSource, /isSearchTarget=\{message\.id === searchHighlight\?\.id\}/)
+  assert.match(appSource, /aria-current=\{isSearchTarget \? 'location' : undefined\}/)
   assert.ok(appSource.indexOf('<h2>Customers</h2>') < appSource.indexOf('<h2>Messages</h2>'))
-  assert.match(styles, /\.message-search-target \.message-bubble\s*\{[^}]*outline:/s)
+  assert.match(styles, /\.message-search-target \.message-bubble\s*\{[^}]*outline: 3px dashed/s)
+  assert.ok(styles.indexOf('.message-search-target .message-bubble') < styles.indexOf('@media (max-width: 720px)'))
+  assert.match(styles, /62%[\s\S]*100%[\s\S]*outline-color: transparent/)
+  assert.match(styles, /message-search-highlight 4s ease-out forwards/)
   assert.match(styles, /@keyframes message-search-highlight/)
   assert.match(styles, /prefers-reduced-motion: reduce/)
   assert.match(searchMigration, /gin_trgm_ops/)

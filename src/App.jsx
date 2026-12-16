@@ -508,6 +508,7 @@ function MessageBubble({
     <div
       id={`conversation-message-${message.id}`}
       className={`message-row ${isAssistant ? 'message-assistant' : 'message-user'} ${isSearchTarget ? 'message-search-target' : ''}`}
+      aria-current={isSearchTarget ? 'location' : undefined}
     >
       {isAssistant && <Avatar initials="B" color="brand" size="tiny" />}
       <div className={`message-bubble ${isAssistant ? 'bubble-assistant' : 'bubble-user'}`}>
@@ -982,7 +983,7 @@ function App() {
     loading: false,
     error: '',
   })
-  const [searchTargetMessageId, setSearchTargetMessageId] = useState(null)
+  const [searchHighlight, setSearchHighlight] = useState(null)
   const [mobileCustomerMenuOpen, setMobileCustomerMenuOpen] = useState(false)
   const [mobileActionMenuOpen, setMobileActionMenuOpen] = useState(false)
   const [messages, setMessages] = useState(initialMessages)
@@ -993,6 +994,7 @@ function App() {
   const messagesContainerRef = useRef(null)
   const mobileSearchInputRef = useRef(null)
   const messageSearchRequestIdRef = useRef(0)
+  const searchHighlightRequestRef = useRef(0)
   const customerScrollPositionsRef = useRef(new Map())
   const scrollCustomerIdRef = useRef(activeCustomerId)
   const previousConversationRef = useRef({
@@ -1528,13 +1530,18 @@ function App() {
   }, [activeCustomerId, messages, messagesLoading])
 
   useEffect(() => {
-    if (!searchTargetMessageId || messagesLoading) return
-    const target = document.getElementById(`conversation-message-${searchTargetMessageId}`)
+    if (!searchHighlight || messagesLoading) return
+    const target = document.getElementById(`conversation-message-${searchHighlight.id}`)
     if (!target || !messagesContainerRef.current?.contains(target)) return
     target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    const timer = window.setTimeout(() => setSearchTargetMessageId(null), 3000)
+    const requestId = searchHighlight.requestId
+    const timer = window.setTimeout(() => {
+      setSearchHighlight((current) =>
+        current?.requestId === requestId ? null : current,
+      )
+    }, 4000)
     return () => window.clearTimeout(timer)
-  }, [searchTargetMessageId, visibleMessages, messagesLoading])
+  }, [searchHighlight, messagesLoading])
 
   function rememberCustomerScrollPosition() {
     if (messagesLoading || !activeCustomerId || !messagesContainerRef.current) return
@@ -1610,6 +1617,7 @@ function App() {
   }
 
   async function openMessageSearchResult(message) {
+    const requestId = ++searchHighlightRequestRef.current
     const customer = customers.find((entry) => entry.id === message.customerId)
     if (!customer) {
       showNotice('This customer is no longer available in the inbox.', 'error')
@@ -1623,20 +1631,22 @@ function App() {
     setCustomerSearch('')
 
     if (messagesRef.current.some((entry) => entry.id === message.id)) {
-      setSearchTargetMessageId(message.id)
+      setSearchHighlight({ id: message.id, requestId })
       return
     }
 
     try {
       const contextMessages = await getMessageContext(customer.id, message.sequence)
+      if (requestId !== searchHighlightRequestRef.current) return
       if (!contextMessages.some((entry) => entry.id === message.id)) {
         throw new Error('The matching message was not present in the loaded context.')
       }
       const mergedMessages = mergeMessageContext(messagesRef.current, contextMessages)
       messagesRef.current = mergedMessages
       setMessages(mergedMessages)
-      setSearchTargetMessageId(message.id)
+      setSearchHighlight({ id: message.id, requestId })
     } catch (error) {
+      if (requestId !== searchHighlightRequestRef.current) return
       console.error('Failed to open the matching conversation message:', error)
       showNotice('Could not open the matching message. Please retry.', 'error')
     }
@@ -3090,9 +3100,11 @@ function App() {
               </div>
             ) : visibleMessages.map((message) => (
               <MessageBubble
-                key={message.id}
+                key={message.id === searchHighlight?.id
+                  ? `${message.id}-${searchHighlight.requestId}`
+                  : message.id}
                 message={message}
-                isSearchTarget={message.id === searchTargetMessageId}
+                isSearchTarget={message.id === searchHighlight?.id}
                 availableCustomers={customers}
                 onConfirm={confirmEntry}
                 onCancel={cancelEntry}
