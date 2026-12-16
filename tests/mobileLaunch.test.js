@@ -40,6 +40,19 @@ test('customer menu stays within the viewport at supported mobile widths', () =>
   }
 })
 
+test('mobile conversation controls preserve per-customer scroll and stay thumb reachable', () => {
+  assert.match(appSource, /customerScrollPositionsRef = useRef\(new Map\(\)\)/)
+  assert.match(appSource, /getCustomerScrollTop\([\s\S]*?customerScrollPositionsRef\.current/)
+  assert.match(appSource, /onScroll=\{\(\) => \{[\s\S]*?customerScrollPositionsRef\.current\.set/)
+  assert.ok(appSource.indexOf('<div className="chat-wallpaper">') <
+    appSource.indexOf('<div className="mobile-customer-control">'))
+  assert.match(styles, /@media \(max-width: 720px\)\s*\{[\s\S]*?\.mobile-customer-control\s*\{[^}]*bottom:\s*56px[^}]*left:\s*12px/s)
+  assert.match(styles, /@media \(max-width: 720px\)\s*\{\s*button\s*\{\s*min-height:\s*44px/s)
+  assert.match(styles, /\.archived-customers button\s*\{[^}]*min-height:\s*44px/s)
+  assert.match(styles, /\.mobile-archived-customer button\s*\{[^}]*min-height:\s*44px/s)
+  assert.match(styles, /@media \(max-width: 380px\)[\s\S]*?\.chat-contact > span\s*\{\s*font-size:/)
+})
+
 test('unavailable search and attachment controls say Coming soon', () => {
   assert.match(appSource, /data-tooltip="Coming soon"/)
   assert.ok(appSource.includes('aria-label={`${label}. Coming soon`}'))

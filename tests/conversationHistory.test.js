@@ -6,6 +6,7 @@ import {
   confirmConversationHistoryClear,
   getConversationCustomerId,
   getCustomerConversationMessages,
+  getCustomerScrollTop,
   getCustomerSwitchOptions,
   getUnassignedMessageFeedback,
 } from '../src/conversationHistory.js'
@@ -272,6 +273,18 @@ test('provides customer-switch options with the current customer marked', () => 
       { id: 'customer-two', name: 'Rahul', isActive: true },
     ],
   )
+})
+
+test('restores a customer scroll position and defaults unseen conversations to the latest message', () => {
+  const positions = new Map([
+    ['customer-one', 180],
+    ['customer-two', 1200],
+  ])
+
+  assert.equal(getCustomerScrollTop(positions, 'customer-one', 500), 180)
+  assert.equal(getCustomerScrollTop(positions, 'customer-two', 500), 500)
+  assert.equal(getCustomerScrollTop(positions, 'customer-new', 500), 500)
+  assert.equal(getCustomerScrollTop(new Map([['customer-one', -10]]), 'customer-one', 500), 0)
 })
 
 test('requires explicit confirmation before clearing all conversation history', () => {

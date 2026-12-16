@@ -8,6 +8,7 @@ import {
   applyConversationTransactionAction,
   getConversationCustomerId,
   getCustomerConversationMessages,
+  getCustomerScrollTop,
   getCustomerSwitchOptions,
   getUnassignedMessageFeedback,
 } from './conversationHistory.js'
@@ -788,6 +789,11 @@ function App() {
   const [pdfExporting, setPdfExporting] = useState(false)
   const [undoNow, setUndoNow] = useState(() => Date.now())
   const messagesContainerRef = useRef(null)
+  const customerScrollPositionsRef = useRef(new Map())
+  const previousConversationRef = useRef({
+    customerId: activeCustomerId,
+    lastMessageId: null,
+  })
   const resolvedTransactions = useRef(new Set())
   const accountSyncChannel = useRef(null)
   const recognitionRef = useRef(null)
@@ -1156,10 +1162,34 @@ function App() {
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const messagesContainer = messagesContainerRef.current
-    if (messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight
-  }, [messages])
+    if (!messagesContainer) return
+
+    const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id ?? null
+    const previousConversation = previousConversationRef.current
+    if (previousConversation.customerId !== activeCustomerId) {
+      messagesContainer.scrollTop = activeCustomerId
+        ? getCustomerScrollTop(
+          customerScrollPositionsRef.current,
+          activeCustomerId,
+          messagesContainer.scrollHeight - messagesContainer.clientHeight,
+        )
+        : 0
+    } else if (activeCustomerId && lastMessageId !== previousConversation.lastMessageId) {
+      messagesContainer.scrollTop = messagesContainer.scrollHeight
+    }
+
+    previousConversationRef.current = { customerId: activeCustomerId, lastMessageId }
+  }, [activeCustomerId, messages])
+
+  function rememberCustomerScrollPosition() {
+    if (!activeCustomerId || !messagesContainerRef.current) return
+    customerScrollPositionsRef.current.set(
+      activeCustomerId,
+      messagesContainerRef.current.scrollTop,
+    )
+  }
 
   function addAssistantMessage(message, customerId = activeCustomerId) {
     const assistantMessage = {
@@ -1573,6 +1603,7 @@ function App() {
       await updateMessage(resolvedMessage, authenticatedUserId)
       if (userMessage) await updateMessage(userMessage, authenticatedUserId)
     }, 'Could not save the customer confirmation.')
+    rememberCustomerScrollPosition()
     setActiveCustomerId(customer.id)
     if (identityWarning) showNotice(identityWarning, 'warning')
   }
@@ -2056,6 +2087,7 @@ function App() {
                   type="button"
                   className={`contact-item ${activeCustomerId === customer.id ? 'contact-active' : ''}`}
                   onClick={() => {
+                    rememberCustomerScrollPosition()
                     setActiveCustomerId(customer.id)
                     setCustomerMenuId(null)
                   }}
@@ -2217,6 +2249,10 @@ function App() {
           >
             <Icon name="search" size={20} />
           </UnavailableButton>
+          <div className="chat-date">TODAY</div>
+        </header>
+
+        <div className="chat-wallpaper">
           <div className="mobile-customer-control">
             <button
               type="button"
@@ -2229,9 +2265,7 @@ function App() {
               <Icon name="menu" size={20} />
             </button>
             {mobileCustomerMenuOpen && (
-              <div
-                className="mobile-drawer-overlay"
-              >
+              <div className="mobile-drawer-overlay">
                 <button
                   type="button"
                   className="mobile-drawer-scrim"
@@ -2274,6 +2308,7 @@ function App() {
                       className="mobile-customer-option"
                       aria-current={customer.isActive ? 'page' : undefined}
                       onClick={() => {
+                        rememberCustomerScrollPosition()
                         setActiveCustomerId(customer.id)
                         setMobileCustomerMenuOpen(false)
                       }}
@@ -2394,12 +2429,18 @@ function App() {
               </div>
             )}
           </div>
-          <div className="chat-date">TODAY</div>
-        </header>
-
-        <div className="chat-wallpaper">
           {activeCustomer && <div className="date-divider"><span>Today</span></div>}
-          <div className="messages" ref={messagesContainerRef}>
+          <div
+            className="messages"
+            ref={messagesContainerRef}
+            onScroll={() => {
+              if (!activeCustomerId) return
+              customerScrollPositionsRef.current.set(
+                activeCustomerId,
+                messagesContainerRef.current?.scrollTop ?? 0,
+              )
+            }}
+          >
             {!activeCustomer ? (
               <div className="empty-chat-state">
                 <strong>Your customer conversations start here</strong>

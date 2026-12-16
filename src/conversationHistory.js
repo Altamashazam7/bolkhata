@@ -149,6 +149,13 @@ export function getCustomerSwitchOptions(customers, activeCustomerId) {
   }))
 }
 
+export function getCustomerScrollTop(scrollPositions, customerId, maxScrollTop) {
+  const savedScrollTop = scrollPositions.get(customerId)
+  return Number.isFinite(savedScrollTop)
+    ? Math.min(Math.max(savedScrollTop, 0), maxScrollTop)
+    : maxScrollTop
+}
+
 export function confirmConversationHistoryClear(confirmDialog) {
   return confirmDialog(
     'Clear all conversation history for this account? This will not delete ledger transactions.',
