@@ -105,6 +105,7 @@ import './App.css'
 
 const whatsappV2NavigationEnabled =
   import.meta.env.VITE_WHATSAPP_V2_NAVIGATION === 'true'
+const OFFLINE_WRITE_TOOLTIP = 'Offline - reconnect to make changes.'
 
 function getCustomerPresentation(name) {
   return contactDetails.find((contact) => contact.name === name) ?? {
@@ -438,6 +439,7 @@ function ConfirmationCard({
   onCancel,
   onUndo,
   onEditInHistory,
+  offline,
 }) {
   const {
     contact,
@@ -476,12 +478,22 @@ function ConfirmationCard({
             <button
               type="button"
               className="button-confirm"
+              disabled={offline}
+              title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
               onMouseDown={(event) => event.preventDefault()}
               onClick={onConfirm}
             >
               Haan
             </button>
-            <button type="button" className="button-cancel" onClick={onCancel}>Nahi</button>
+            <button
+              type="button"
+              className="button-cancel"
+              disabled={offline}
+              title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+              onClick={onCancel}
+            >
+              Nahi
+            </button>
           </div>
         </>
       ) : (
@@ -508,14 +520,22 @@ function ConfirmationCard({
       )}
       {canUndo && (
         <div className="confirmation-actions">
-          <button type="button" className="button-cancel" onClick={onUndo}>Undo</button>
+          <button
+            type="button"
+            className="button-cancel"
+            disabled={offline}
+            title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+            onClick={onUndo}
+          >
+            Undo
+          </button>
         </div>
       )}
     </div>
   )
 }
 
-function IdentityConfirmationCard({ message, onConfirm, onCancel }) {
+function IdentityConfirmationCard({ message, onConfirm, onCancel, offline }) {
   return (
     <div className="confirmation-card">
       <div className="confirmation-heading">
@@ -525,14 +545,30 @@ function IdentityConfirmationCard({ message, onConfirm, onCancel }) {
       <strong>{message.text}</strong>
       <p>This spelling will be remembered for next time.</p>
       <div className="confirmation-actions">
-        <button type="button" className="button-confirm" onClick={onConfirm}>Yes</button>
-        <button type="button" className="button-cancel" onClick={onCancel}>No</button>
+        <button
+          type="button"
+          className="button-confirm"
+          disabled={offline}
+          title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+          onClick={onConfirm}
+        >
+          Yes
+        </button>
+        <button
+          type="button"
+          className="button-cancel"
+          disabled={offline}
+          title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+          onClick={onCancel}
+        >
+          No
+        </button>
       </div>
     </div>
   )
 }
 
-function CustomerPickerCard({ message, customers = [], onSelect }) {
+function CustomerPickerCard({ message, customers = [], onSelect, offline }) {
   const candidates = Array.isArray(message.customerMatches)
     ? message.customerMatches
       .filter((candidate) =>
@@ -561,6 +597,8 @@ function CustomerPickerCard({ message, customers = [], onSelect }) {
           <button
             key={contact.id}
             type="button"
+            disabled={offline}
+            title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
             onClick={() => onSelect(contact)}
           >
             <span>{contact.name}</span>
@@ -587,6 +625,7 @@ function MessageBubble({
   onEditInHistory,
   availableCustomers,
   isSearchTarget = false,
+  offline,
 }) {
   const isAssistant = message.role === 'assistant'
   const balancePresentation = message.balance
@@ -608,18 +647,21 @@ function MessageBubble({
             onCancel={() => onCancel(message.id)}
             onUndo={() => onUndo(message.id)}
             onEditInHistory={() => onEditInHistory(message.customerId)}
+            offline={offline}
           />
         ) : message.kind === 'identity-confirmation' ? (
           <IdentityConfirmationCard
             message={message}
             onConfirm={() => onIdentityConfirm(message.id)}
             onCancel={() => onIdentityCancel(message.id)}
+            offline={offline}
           />
         ) : message.kind === 'customer-picker' ? (
           <CustomerPickerCard
             message={message}
             customers={availableCustomers}
             onSelect={(customer) => onCustomerSelect(message.id, customer)}
+            offline={offline}
           />
         ) : (
           <p>{message.text}</p>
@@ -628,6 +670,8 @@ function MessageBubble({
           <button
             type="button"
             className="customer-primary customer-suggestion-button"
+            disabled={offline}
+            title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
             onClick={() => onCreateCustomer(message.createCustomerSuggestion.suggestedName)}
           >
             Create new customer
@@ -684,6 +728,7 @@ function Composer({
   listening,
   voiceAvailable,
   disabled = false,
+  offline = false,
 }) {
   function submitMessage(event) {
     event.preventDefault()
@@ -699,12 +744,23 @@ function Composer({
       <input
         aria-label="Message"
         disabled={disabled}
+        title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
-        placeholder={disabled ? 'Add a customer to get started' : 'Message BolKhata...'}
+        placeholder={offline
+          ? OFFLINE_WRITE_TOOLTIP
+          : disabled
+            ? 'Add a customer to get started'
+            : 'Message BolKhata...'}
       />
       {draft.trim() && (
-        <button className="send-button" type="submit" aria-label="Send message" disabled={disabled}>
+        <button
+          className="send-button"
+          type="submit"
+          aria-label="Send message"
+          disabled={disabled}
+          title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+        >
           <Icon name="send" size={19} />
         </button>
       )}
@@ -713,7 +769,11 @@ function Composer({
         type="button"
         disabled={disabled}
         aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-        title={voiceAvailable ? 'Speak your message' : 'Voice input is not supported in this browser'}
+        title={offline
+          ? OFFLINE_WRITE_TOOLTIP
+          : voiceAvailable
+            ? 'Speak your message'
+            : 'Voice input is not supported in this browser'}
         onClick={onVoice}
       >
         <Icon name="mic" size={20} />
@@ -743,6 +803,10 @@ function CustomerDialog({
   async function submit(event) {
     event.preventDefault()
     setError('')
+    if (offline) {
+      setError(OFFLINE_WRITE_TOOLTIP)
+      return
+    }
     if (!isArchive && !name.trim()) {
       setError('Please enter a customer name.')
       return
@@ -806,6 +870,7 @@ function CustomerDialog({
             <p className="customer-dialog-copy">
               Archive {customer.name}? They will be removed from your active chats, but their transactions and outstanding balance will remain saved.
             </p>
+            {offline && <p className="customer-dialog-copy" role="status">{OFFLINE_WRITE_TOOLTIP}</p>}
             {offline ? (
               <p className="customer-dialog-copy" role="status">
                 Cached balance: {formatRupees(dialog.balance ?? 0)}. Reconnect to verify before archiving.
@@ -822,13 +887,19 @@ function CustomerDialog({
               <button type="button" className="customer-secondary" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
-              <button type="submit" className="customer-danger" disabled={saving || ledgerSyncing || offline}>
+              <button
+                type="submit"
+                className="customer-danger"
+                disabled={saving || ledgerSyncing || offline}
+                title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+              >
                 {saving ? 'Archiving…' : 'Archive customer'}
               </button>
             </div>
           </form>
         ) : (
           <form onSubmit={submit}>
+            {offline && <p className="customer-dialog-copy" role="status">{OFFLINE_WRITE_TOOLTIP}</p>}
             <label className="customer-field">
               <span>Name <span aria-hidden="true">*</span></span>
               <input
@@ -865,6 +936,7 @@ function CustomerDialog({
                 type="submit"
                 className="customer-primary"
                 disabled={saving || duplicateName || ledgerSyncing || offline}
+                title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
               >
                 {saving ? 'Saving…' : mode === 'edit' ? 'Save changes' : 'Add customer'}
               </button>
@@ -916,6 +988,7 @@ function TransactionActionConfirmDialog({
             type="button"
             className="customer-primary"
             disabled={saving || offline}
+            title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
             onClick={onConfirm}
           >
             {saving ? 'Saving…' : actionLabel}
@@ -1022,28 +1095,56 @@ function TransactionHistoryDialog({
                 </div>
                 {editingId === transaction.id ? (
                   <div className="transaction-edit-fields">
-                    <select disabled={offline || saving} value={transactionType} onChange={(event) => setTransactionType(event.target.value)}>
+                    <select
+                      disabled={offline || saving}
+                      title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+                      value={transactionType}
+                      onChange={(event) => setTransactionType(event.target.value)}
+                    >
                       <option value="loan">Udhaar</option>
                       <option value="repayment">Jama</option>
                     </select>
                     <input
                       type="number"
                       disabled={offline || saving}
+                      title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
                       min="0.01"
                       step="0.01"
                       value={amount}
                       onChange={(event) => setAmount(event.target.value)}
                     />
-                    <button type="button" disabled={offline || saving} onClick={() => void saveEdit(transaction)}>Save</button>
+                    <button
+                      type="button"
+                      disabled={offline || saving}
+                      title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+                      onClick={() => void saveEdit(transaction)}
+                    >
+                      Save
+                    </button>
                     <button type="button" disabled={saving} onClick={() => setEditingId(null)}>Cancel</button>
                   </div>
                 ) : (
                   <div className="transaction-history-actions">
-                    <button type="button" disabled={!active || offline || saving} onClick={() => beginEdit(transaction)}>Edit</button>
-                    <button type="button" disabled={!active || offline || saving} onClick={() => void performAction('reverse', transaction)}>Reverse</button>
                     <button
                       type="button"
                       disabled={!active || offline || saving}
+                      title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+                      onClick={() => beginEdit(transaction)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!active || offline || saving}
+                      title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+                      onClick={() => void performAction('reverse', transaction)}
+                    >
+                      Reverse
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!active || offline || saving}
+                      title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
                       onClick={() => void performAction('delete', transaction)}
                     >
                       Delete
@@ -1195,12 +1296,24 @@ function App() {
       !authLoading &&
       !authLoadError
     ) return true
-    showNotice('You are offline or not connected. Reconnect before making changes.', 'warning')
+    showNotice(OFFLINE_WRITE_TOOLTIP, 'warning')
     return false
   }
 
+  function openCustomerDialog(dialog) {
+    if (!requireOnlineForWrite()) return
+    setCustomerDialog(dialog)
+  }
+
   useEffect(() => {
-    const updateOnlineStatus = () => setIsOnline(navigator.onLine)
+    const updateOnlineStatus = () => {
+      const online = navigator.onLine
+      setIsOnline(online)
+      if (!online) {
+        setCustomerDialog(null)
+        setMobileCustomerMenuOpen(false)
+      }
+    }
     window.addEventListener('online', updateOnlineStatus)
     window.addEventListener('offline', updateOnlineStatus)
     return () => {
@@ -1326,6 +1439,7 @@ function App() {
         })
         setSearchTargetMessageId(null)
         setTransactionHistoryCustomerId(null)
+        setCustomerDialog(null)
         setLedger({})
         setMessages(initialMessages)
         setMessagesLoading(true)
@@ -1759,6 +1873,8 @@ function App() {
   }
 
   async function retryAuthSession() {
+    setCustomerDialog(null)
+    setMobileCustomerMenuOpen(false)
     setAuthLoading(true)
     setAuthLoadError('')
     try {
@@ -2383,7 +2499,7 @@ function App() {
   }
 
   function openCreateCustomerSuggestion(name) {
-    setCustomerDialog({
+    openCustomerDialog({
       mode: 'create',
       customer: name ? { name } : null,
     })
@@ -2852,12 +2968,12 @@ function App() {
             type="button"
             className="add-contact"
             aria-label="Add customer"
-            title="Add customer"
+            title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : 'Add customer'}
             disabled={offlineReadOnly || ledgerSyncing}
             onClick={() => {
               setCustomerMenuId(null)
               setMobileCustomerMenuOpen(false)
-              setCustomerDialog({ mode: 'create', customer: null })
+              openCustomerDialog({ mode: 'create', customer: null })
             }}
           >
             <Icon name="plus" size={17} />
@@ -2926,9 +3042,10 @@ function App() {
                       type="button"
                       role="menuitem"
                       disabled={ledgerSyncing || offlineReadOnly}
+                      title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                       onClick={() => {
                         setCustomerMenuId(null)
-                        setCustomerDialog({ mode: 'edit', customer })
+                        openCustomerDialog({ mode: 'edit', customer })
                       }}
                     >
                       Edit customer
@@ -2937,9 +3054,10 @@ function App() {
                       type="button"
                       role="menuitem"
                       disabled={ledgerSyncing || offlineReadOnly}
+                      title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                       onClick={() => {
                         setCustomerMenuId(null)
-                        setCustomerDialog({
+                        openCustomerDialog({
                           mode: 'archive',
                           customer,
                           balance: ledger[customer.id] ?? 0,
@@ -2976,6 +3094,7 @@ function App() {
                   <button
                     type="button"
                     disabled={offlineReadOnly}
+                    title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                     onClick={() => void handleRestoreCustomer(customer)}
                   >
                     Restore / Unarchive
@@ -3011,9 +3130,9 @@ function App() {
               type="button"
               className="add-contact"
               aria-label="Add customer"
-              title="Add customer"
+              title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : 'Add customer'}
               disabled={offlineReadOnly || ledgerSyncing}
-              onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
+              onClick={() => openCustomerDialog({ mode: 'create', customer: null })}
             >
               <Icon name="plus" size={18} />
             </button>
@@ -3079,7 +3198,9 @@ function App() {
                   <button
                     type="button"
                     className="customer-primary"
-                    onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
+                    disabled={offlineReadOnly}
+                    title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
+                    onClick={() => openCustomerDialog({ mode: 'create', customer: null })}
                   >
                     Add your first customer
                   </button>
@@ -3115,6 +3236,7 @@ function App() {
             type="button"
             aria-label="Clear chat history"
             disabled={offlineReadOnly || ledgerSyncing}
+            title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
             onClick={clearConversationHistory}
           >
             <Icon name="reset" size={16} />
@@ -3138,7 +3260,7 @@ function App() {
               className="reset-button"
               type="button"
               aria-label="Transaction history"
-              disabled={ledgerSyncing || offlineReadOnly}
+              disabled={ledgerSyncing}
               onClick={() => setTransactionHistoryCustomerId(activeCustomer.id)}
             >
               <Icon name="book" size={16} />
@@ -3180,7 +3302,7 @@ function App() {
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!activeCustomer || ledgerSyncing || offlineReadOnly}
+                  disabled={!activeCustomer || ledgerSyncing}
                   onClick={() => {
                     setMobileActionMenuOpen(false)
                     if (activeCustomer) setTransactionHistoryCustomerId(activeCustomer.id)
@@ -3302,6 +3424,7 @@ function App() {
                           <button
                             type="button"
                             disabled={ledgerSyncing || offlineReadOnly}
+                            title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                             onClick={() => {
                               void handleRestoreCustomer(customer)
                             }}
@@ -3326,9 +3449,10 @@ function App() {
                   <button
                     type="button"
                     disabled={offlineReadOnly || ledgerSyncing}
+                    title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
-                      setCustomerDialog({ mode: 'create', customer: null })
+                      openCustomerDialog({ mode: 'create', customer: null })
                     }}
                   >
                     Add customer
@@ -3336,9 +3460,10 @@ function App() {
                   <button
                     type="button"
                     disabled={!activeCustomer || ledgerSyncing || offlineReadOnly}
+                    title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
-                      setCustomerDialog({ mode: 'edit', customer: activeCustomer })
+                      openCustomerDialog({ mode: 'edit', customer: activeCustomer })
                     }}
                   >
                     Edit customer
@@ -3346,9 +3471,10 @@ function App() {
                   <button
                     type="button"
                     disabled={!activeCustomer || ledgerSyncing || offlineReadOnly}
+                    title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
-                      setCustomerDialog({
+                      openCustomerDialog({
                         mode: 'archive',
                         customer: activeCustomer,
                         balance: ledger[activeCustomer.id] ?? 0,
@@ -3371,6 +3497,7 @@ function App() {
                   <button
                     type="button"
                     disabled={offlineReadOnly || ledgerSyncing}
+                    title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       void clearConversationHistory()
@@ -3423,7 +3550,9 @@ function App() {
                 <button
                   type="button"
                   className="customer-primary"
-                  onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
+                  disabled={offlineReadOnly}
+                  title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
+                  onClick={() => openCustomerDialog({ mode: 'create', customer: null })}
                 >
                   Add your first customer
                 </button>
@@ -3451,6 +3580,7 @@ function App() {
                 onCustomerSelect={confirmCustomerIdentity}
                 onCreateCustomer={openCreateCustomerSuggestion}
                 onEditInHistory={(customerId) => setTransactionHistoryCustomerId(customerId)}
+                offline={offlineReadOnly}
               />
             ))}
           </div>
@@ -3474,10 +3604,11 @@ function App() {
           listening={listening}
           voiceAvailable={Boolean(SpeechRecognition)}
           disabled={!activeCustomer || offlineReadOnly}
+          offline={offlineReadOnly}
         />
         <div className="bottom-caption">A little clarity for every udhaar.</div>
       </section>
-      {customerDialog && (
+      {customerDialog && !offlineReadOnly && (
         <CustomerDialog
           key={`${customerDialog.mode}-${customerDialog.customer?.id ?? 'new'}`}
           dialog={displayedCustomerDialog}

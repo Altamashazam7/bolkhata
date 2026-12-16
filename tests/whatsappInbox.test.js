@@ -176,6 +176,48 @@ test('cached inbox renders during auth checks and auth failures stay read-only',
   assert.match(appSource, /const offlineReadOnly = !isOnline \|\| !authenticatedUserId \|\| authLoading \|\|\s*Boolean\(authLoadError\)/)
 })
 
+test('offline add customer actions cannot open the customer dialog', () => {
+  assert.match(appSource, /function openCustomerDialog\(dialog\) \{\s*if \(!requireOnlineForWrite\(\)\) return\s*setCustomerDialog\(dialog\)/)
+  assert.match(appSource, /customerDialog && !offlineReadOnly/)
+  assert.match(appSource, /if \(!online\) \{\s*setCustomerDialog\(null\)\s*setMobileCustomerMenuOpen\(false\)/)
+  assert.match(appSource, /disabled=\{offlineReadOnly\}[\s\S]{0,180}openCustomerDialog\(\{ mode: 'create'/)
+  assert.match(appSource, /if \(offline\) \{\s*setError\(OFFLINE_WRITE_TOOLTIP\)/)
+})
+
+test('offline customer edits are guarded in both menu and save paths', () => {
+  assert.match(appSource, /async function saveCustomer\(\{ id, name, phone \}\) \{\s*if \(!requireOnlineForWrite\(\)\)/)
+  assert.match(appSource, /disabled=\{ledgerSyncing \|\| offlineReadOnly\}[\s\S]*?openCustomerDialog\(\{ mode: 'edit'/)
+})
+
+test('offline archive and restore actions are disabled and guarded', () => {
+  assert.match(appSource, /async function archiveSelectedCustomer\(customer\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
+  assert.match(appSource, /async function restoreSelectedCustomer\(customer\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
+  assert.match(appSource, /disabled=\{offlineReadOnly\}[\s\S]{0,180}handleRestoreCustomer\(customer\)/)
+})
+
+test('offline transaction creation and confirmation actions are blocked', () => {
+  assert.match(appSource, /async function confirmEntry\(id\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
+  assert.match(appSource, /function sendMessage\(text\) \{\s*const draftKeyToClear = currentDraftKey\s*if \(!requireOnlineForWrite\(\)\) return/)
+  assert.match(appSource, /className="button-confirm"\s*disabled=\{offline\}/)
+})
+
+test('offline transaction edits are disabled and guarded', () => {
+  assert.match(appSource, /async function handleTransactionAction\(action, transaction, changes\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
+  assert.match(appSource, /disabled=\{!active \|\| offline \|\| saving\}[\s\S]*?onClick=\{\(\) => beginEdit\(transaction\)\}/)
+})
+
+test('offline transaction reverse and delete actions are disabled and guarded', () => {
+  assert.match(appSource, /disabled=\{!active \|\| offline \|\| saving\}[\s\S]*?onClick=\{\(\) => void performAction\('reverse', transaction\)\}/)
+  assert.match(appSource, /disabled=\{!active \|\| offline \|\| saving\}[\s\S]*?onClick=\{\(\) => void performAction\('delete', transaction\)\}/)
+  assert.match(appSource, /disabled=\{saving \|\| offline\}[\s\S]*?onClick=\{onConfirm\}/)
+})
+
+test('transaction history remains available for offline reads', () => {
+  assert.match(appSource, /aria-label="Transaction history"\s*disabled=\{ledgerSyncing\}/)
+  assert.match(appSource, /role="menuitem"\s*disabled=\{!activeCustomer \|\| ledgerSyncing\}[\s\S]*?setTransactionHistoryCustomerId\(activeCustomer\.id\)/)
+  assert.match(appSource, /offline=\{offlineReadOnly\}\s*stale=\{inboxDataStale\}/)
+})
+
 test('customer selection opens its ledger and back returns to the mounted inbox', () => {
   assert.match(appSource, /setActiveCustomerId\(customer\.id\)[\s\S]*?setMobileInboxOpen\(false\)/)
   assert.match(appSource, /aria-label="Back to customer inbox"[\s\S]*?setMobileInboxOpen\(true\)/)
