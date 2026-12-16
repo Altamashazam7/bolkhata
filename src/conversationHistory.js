@@ -150,10 +150,29 @@ export function getCustomerSwitchOptions(customers, activeCustomerId) {
 }
 
 export function getCustomerScrollTop(scrollPositions, customerId, maxScrollTop) {
+  const maximum = Math.max(0, maxScrollTop)
   const savedScrollTop = scrollPositions.get(customerId)
   return Number.isFinite(savedScrollTop)
-    ? Math.min(Math.max(savedScrollTop, 0), maxScrollTop)
-    : maxScrollTop
+    ? Math.min(Math.max(savedScrollTop, 0), maximum)
+    : maximum
+}
+
+export function saveCustomerScrollPosition(
+  scrollPositions,
+  scrollCustomerId,
+  activeCustomerId,
+  scrollTop,
+) {
+  if (
+    !activeCustomerId ||
+    scrollCustomerId !== activeCustomerId ||
+    !Number.isFinite(scrollTop)
+  ) {
+    return false
+  }
+
+  scrollPositions.set(activeCustomerId, Math.max(0, scrollTop))
+  return true
 }
 
 export function confirmConversationHistoryClear(confirmDialog) {

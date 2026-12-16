@@ -10,6 +10,7 @@ import {
   getCustomerConversationMessages,
   getCustomerScrollTop,
   getCustomerSwitchOptions,
+  saveCustomerScrollPosition,
   getUnassignedMessageFeedback,
 } from './conversationHistory.js'
 import { createSpeechFriendlyText } from './speechText'
@@ -791,6 +792,7 @@ function App() {
   const [undoNow, setUndoNow] = useState(() => Date.now())
   const messagesContainerRef = useRef(null)
   const customerScrollPositionsRef = useRef(new Map())
+  const scrollCustomerIdRef = useRef(activeCustomerId)
   const previousConversationRef = useRef({
     customerId: activeCustomerId,
     lastMessageId: null,
@@ -1165,28 +1167,47 @@ function App() {
 
   useLayoutEffect(() => {
     const messagesContainer = messagesContainerRef.current
-    if (!messagesContainer) return
+    if (!messagesContainer || messagesLoading) return
 
     const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id ?? null
     const previousConversation = previousConversationRef.current
     if (previousConversation.customerId !== activeCustomerId) {
-      messagesContainer.scrollTop = activeCustomerId
+      const restoredScrollTop = activeCustomerId
         ? getCustomerScrollTop(
           customerScrollPositionsRef.current,
           activeCustomerId,
           messagesContainer.scrollHeight - messagesContainer.clientHeight,
         )
         : 0
+      messagesContainer.scrollTop = restoredScrollTop
+      saveCustomerScrollPosition(
+        customerScrollPositionsRef.current,
+        activeCustomerId,
+        activeCustomerId,
+        messagesContainer.scrollTop,
+      )
+      scrollCustomerIdRef.current = activeCustomerId
     } else if (activeCustomerId && lastMessageId !== previousConversation.lastMessageId) {
-      messagesContainer.scrollTop = messagesContainer.scrollHeight
+      messagesContainer.scrollTop = Math.max(
+        0,
+        messagesContainer.scrollHeight - messagesContainer.clientHeight,
+      )
+      saveCustomerScrollPosition(
+        customerScrollPositionsRef.current,
+        activeCustomerId,
+        activeCustomerId,
+        messagesContainer.scrollTop,
+      )
     }
 
     previousConversationRef.current = { customerId: activeCustomerId, lastMessageId }
-  }, [activeCustomerId, messages])
+  }, [activeCustomerId, messages, messagesLoading])
 
   function rememberCustomerScrollPosition() {
-    if (!activeCustomerId || !messagesContainerRef.current) return
-    customerScrollPositionsRef.current.set(
+    if (messagesLoading || !activeCustomerId || !messagesContainerRef.current) return
+    saveCustomerScrollPosition(
+      customerScrollPositionsRef.current,
+      scrollCustomerIdRef.current,
       activeCustomerId,
       messagesContainerRef.current.scrollTop,
     )
@@ -1280,6 +1301,7 @@ function App() {
       : [...current, savedCustomer])
 
     if (!id) {
+      rememberCustomerScrollPosition()
       setMessagesLoading(true)
       setCustomers((current) => [...current, savedCustomer])
       setLedger((current) => ({ ...current, [savedCustomer.id]: 0 }))
@@ -1360,6 +1382,7 @@ function App() {
       entry.id === customer.id ? archivedCustomer : entry,
     ))
     const remainingCustomers = customers.filter((entry) => entry.id !== customer.id)
+    if (activeCustomerId === customer.id) rememberCustomerScrollPosition()
     setMessagesLoading(true)
     setCustomers(remainingCustomers)
     setCustomerMenuId(null)
@@ -1391,6 +1414,7 @@ function App() {
     }
     setAllCustomers((current) => upsertCustomer(current, customerWithAliases))
     setCustomers((current) => upsertCustomer(current, customerWithAliases))
+    if (customerWithAliases.id !== activeCustomerId) rememberCustomerScrollPosition()
     setActiveCustomerId(customerWithAliases.id)
     announceAccountDataChange()
   }
@@ -1457,6 +1481,7 @@ function App() {
     conversationMessages.unshift(userMessage)
     if (customerId) {
       const selectedCustomer = customers.find((customer) => customer.id === customerId)
+      if (customerId !== activeCustomerId) rememberCustomerScrollPosition()
       setActiveCustomerId(customerId)
     }
     setMessages((current) => {
@@ -2318,19 +2343,8 @@ function App() {
         </header>
 
         <div className="chat-wallpaper">
-          <div className="mobile-customer-control">
-            <button
-              type="button"
-              className="icon-button mobile-menu"
-              aria-label="Open customer list"
-              aria-controls={mobileCustomerMenuOpen ? 'mobile-customer-drawer' : undefined}
-              aria-expanded={mobileCustomerMenuOpen}
-              onClick={() => setMobileCustomerMenuOpen((current) => !current)}
-            >
-              <Icon name="menu" size={20} />
-            </button>
-            {mobileCustomerMenuOpen && (
-              <div className="mobile-drawer-overlay">
+          {mobileCustomerMenuOpen && (
+            <div className="mobile-drawer-overlay">
                 <button
                   type="button"
                   className="mobile-drawer-scrim"
@@ -2491,16 +2505,17 @@ function App() {
                     Logout
                   </button>
                 </section>
-              </div>
-            )}
-          </div>
+            </div>
+          )}
           {activeCustomer && <div className="date-divider"><span>Today</span></div>}
           <div
             className="messages"
             ref={messagesContainerRef}
             onScroll={() => {
-              if (!activeCustomerId) return
-              customerScrollPositionsRef.current.set(
+              if (messagesLoading) return
+              saveCustomerScrollPosition(
+                customerScrollPositionsRef.current,
+                scrollCustomerIdRef.current,
                 activeCustomerId,
                 messagesContainerRef.current?.scrollTop ?? 0,
               )

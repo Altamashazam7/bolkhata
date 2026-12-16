@@ -844,11 +844,6 @@
   border-bottom: 1px solid #edf0ed;
 }
 
-.mobile-customer-control {
-  position: relative;
-  display: none;
-}
-
 .chat-contact {
   display: flex;
   min-width: 0;
@@ -961,14 +956,11 @@
   border-color: #c9e2d0;
 }
 
-.chat-search,
-.mobile-menu {
+.chat-search {
   width: 40px;
   height: 40px;
 }
 
-.mobile-menu-control,
-.mobile-menu,
 .mobile-brand,
 .mobile-action-control {
   display: none;
@@ -1961,15 +1953,6 @@
     white-space: nowrap;
   }
 
-  .mobile-customer-control {
-    position: absolute;
-    z-index: 4;
-    bottom: 56px;
-    left: 12px;
-    display: block;
-    flex: 0 0 auto;
-  }
-
   .account-page {
     min-height: 100svh;
     padding: 20px;
@@ -1978,16 +1961,6 @@
   .account-card {
     padding: 25px 22px;
     border-radius: 17px;
-  }
-
-  .mobile-menu {
-    display: grid;
-    width: 48px;
-    height: 48px;
-    background: #fff;
-    border: 1px solid #e6ece7;
-    border-radius: 12px;
-    box-shadow: 0 4px 14px rgb(21 59 38 / 14%);
   }
 
   .mobile-action-menu {

@@ -17,7 +17,8 @@ test('mobile menu exposes customer search, archive, restore, history, and PDF ac
     assert.ok(appSource.includes(label), `mobile customer actions should include ${label}`)
   }
 
-  assert.ok(appSource.includes('aria-label="Open customer list"'))
+  assert.match(appSource, /aria-label="Open actions"[\s\S]*?className="mobile-action-menu"/)
+  assert.match(appSource, /Search customers[\s\S]*?setMobileCustomerMenuOpen\(true\)/)
   assert.match(appSource, /role="dialog"[\s\S]*?aria-modal="true"[\s\S]*?aria-label="Customer list"/)
   assert.ok(appSource.includes('className="mobile-customer-option"'))
   assert.match(styles, /\.mobile-customer-option\s*\{[^}]*min-height:\s*52px/s)
@@ -43,6 +44,31 @@ test('customer menu stays within the viewport at supported mobile widths', () =>
   }
 })
 
+test('mobile customer drawer has no floating launcher near the composer or keyboard', () => {
+  assert.equal(appSource.includes('mobile-customer-control'), false)
+  assert.equal(appSource.includes('mobile-menu"'), false)
+  assert.doesNotMatch(styles, /mobile-customer-control/)
+  assert.match(appSource, /<header className="chat-header">[\s\S]*?className="mobile-action-control"[\s\S]*?<\/header>/)
+  assert.match(styles, /@media \(max-width: 720px\)[\s\S]*?\.chat-header\s*\{[^}]*min-height:\s*66px/s)
+  assert.match(styles, /\.mobile-action-toggle\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s)
+  assert.match(styles, /@media \(max-width: 720px\)[\s\S]*?\.composer\s*\{[^}]*min-height:\s*64px/s)
+
+  for (const viewportWidth of [360, 390, 412]) {
+    const horizontalPadding = viewportWidth <= 380 ? 10 : 15
+    const actionWidth = 44
+    const menuWidth = Math.min(240, viewportWidth - 24)
+    const menuLeft = viewportWidth - 12 - menuWidth
+    const actionBottom = (66 - 44) / 2 + 44
+    const keyboardViewportHeight = 520
+    const composerTop = keyboardViewportHeight - 64
+
+    assert.ok(viewportWidth - horizontalPadding - actionWidth >= 0, `header action clips at ${viewportWidth}px`)
+    assert.ok(menuLeft >= 12, `action menu clips at ${viewportWidth}px`)
+    assert.ok(menuLeft + menuWidth <= viewportWidth - 12, `action menu clips at ${viewportWidth}px`)
+    assert.ok(actionBottom < composerTop, `header action overlaps keyboard/composer area at ${viewportWidth}px`)
+  }
+})
+
 test('mobile action menu keeps history, reminder, PDF, and search reachable', () => {
   assert.match(appSource, /className="mobile-action-control"[\s\S]*?aria-label="Open actions"[\s\S]*?className="mobile-action-menu"/)
   for (const label of ['History', 'Reminder', 'PDF', 'Search customers']) {
@@ -61,11 +87,11 @@ test('mobile customer and history inputs and actions meet touch-size requirement
 
 test('mobile conversation controls preserve per-customer scroll and stay thumb reachable', () => {
   assert.match(appSource, /customerScrollPositionsRef = useRef\(new Map\(\)\)/)
+  assert.match(appSource, /scrollCustomerIdRef = useRef\(activeCustomerId\)/)
   assert.match(appSource, /getCustomerScrollTop\([\s\S]*?customerScrollPositionsRef\.current/)
-  assert.match(appSource, /onScroll=\{\(\) => \{[\s\S]*?customerScrollPositionsRef\.current\.set/)
+  assert.match(appSource, /onScroll=\{\(\) => \{[\s\S]*?saveCustomerScrollPosition\([\s\S]*?scrollCustomerIdRef\.current/)
   assert.ok(appSource.indexOf('<div className="chat-wallpaper">') <
-    appSource.indexOf('<div className="mobile-customer-control">'))
-  assert.match(styles, /@media \(max-width: 720px\)\s*\{[\s\S]*?\.mobile-customer-control\s*\{[^}]*bottom:\s*56px[^}]*left:\s*12px/s)
+    appSource.indexOf('<div className="mobile-drawer-overlay">'))
   assert.match(styles, /@media \(max-width: 720px\)\s*\{\s*button\s*\{\s*min-height:\s*44px/s)
   assert.match(styles, /\.archived-customers button\s*\{[^}]*min-height:\s*44px/s)
   assert.match(styles, /\.mobile-archived-customer button\s*\{[^}]*min-height:\s*44px/s)

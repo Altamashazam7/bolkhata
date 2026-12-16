@@ -9,6 +9,7 @@ import {
   getCustomerScrollTop,
   getCustomerSwitchOptions,
   getUnassignedMessageFeedback,
+  saveCustomerScrollPosition,
 } from '../src/conversationHistory.js'
 import { parseMessage } from '../src/messageParser.js'
 
@@ -285,6 +286,23 @@ test('restores a customer scroll position and defaults unseen conversations to t
   assert.equal(getCustomerScrollTop(positions, 'customer-two', 500), 500)
   assert.equal(getCustomerScrollTop(positions, 'customer-new', 500), 500)
   assert.equal(getCustomerScrollTop(new Map([['customer-one', -10]]), 'customer-one', 500), 0)
+})
+
+test('does not save a stale scroll event for the newly selected customer', () => {
+  const positions = new Map()
+
+  assert.equal(saveCustomerScrollPosition(positions, 'customer-one', 'customer-two', 0), false)
+  assert.equal(positions.has('customer-two'), false)
+  assert.equal(getCustomerScrollTop(positions, 'customer-two', 500), 500)
+})
+
+test('stores positions only for the active conversation and restores them within its scroll range', () => {
+  const positions = new Map()
+
+  assert.equal(saveCustomerScrollPosition(positions, 'customer-one', 'customer-one', 180), true)
+  assert.equal(getCustomerScrollTop(positions, 'customer-one', 500), 180)
+  assert.equal(getCustomerScrollTop(positions, 'customer-one', 100), 100)
+  assert.equal(getCustomerScrollTop(new Map(), 'customer-new', -10), 0)
 })
 
 test('requires explicit confirmation before clearing all conversation history', () => {
