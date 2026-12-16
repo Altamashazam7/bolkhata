@@ -74,7 +74,11 @@ import {
 } from './transactionManagement.js'
 import { isPositiveAmount } from './amounts.js'
 import { createAccountSyncChannel } from './accountSync.js'
+import { getCustomerLastActivity } from './inbox.js'
 import './App.css'
+
+const whatsappV2NavigationEnabled =
+  import.meta.env.VITE_WHATSAPP_V2_NAVIGATION === 'true'
 
 function getCustomerPresentation(name) {
   return contactDetails.find((contact) => contact.name === name) ?? {
@@ -777,6 +781,7 @@ function App() {
   const [allCustomers, setAllCustomers] = useState([])
   const [draft, setDraft] = useState('')
   const [activeCustomerId, setActiveCustomerId] = useState(null)
+  const [mobileInboxOpen, setMobileInboxOpen] = useState(whatsappV2NavigationEnabled)
   const [listening, setListening] = useState(false)
   const [notice, setNotice] = useState(null)
   const [customerDialog, setCustomerDialog] = useState(null)
@@ -889,6 +894,7 @@ function App() {
         setDataOwnerUserId(null)
         setDataLoadError('')
         setActiveCustomerId(null)
+        setMobileInboxOpen(whatsappV2NavigationEnabled)
       }
       setAuthUser(user)
     }
@@ -2053,7 +2059,7 @@ function App() {
   }
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell ${whatsappV2NavigationEnabled ? 'whatsapp-v2-navigation' : ''} ${whatsappV2NavigationEnabled && mobileInboxOpen ? 'whatsapp-v2-inbox-open' : ''}`}>
       <aside className="sidebar">
         <header className="brand-header">
           <div className="brand-mark"><Icon name="book" size={21} /></div>
@@ -2088,7 +2094,7 @@ function App() {
         </label>
 
         <div className="contact-heading">
-          <span>YOUR CHATS</span>
+          <span>{whatsappV2NavigationEnabled ? 'CUSTOMER INBOX' : 'YOUR CHATS'}</span>
           <button
             type="button"
             className="add-contact"
@@ -2107,6 +2113,7 @@ function App() {
           {visibleCustomers.map((customer) => {
             const presentation = getCustomerPresentation(customer.name)
             const balancePresentation = getBalancePresentation(ledger[customer.id] ?? 0)
+            const lastActivity = getCustomerLastActivity(messages, customer.id)
             return (
               <div className="customer-entry" key={customer.id}>
                 <button
@@ -2121,7 +2128,14 @@ function App() {
                   <Avatar initials={presentation.initials} color={presentation.color} />
                   <span className="contact-copy">
                     <span className="contact-name">{customer.name}</span>
-                    <span className="contact-note">{customer.phone || presentation.note}</span>
+                    {whatsappV2NavigationEnabled ? (
+                      <span className="contact-activity">
+                        <span>{messagesLoading ? 'Loading activity…' : lastActivity.text}</span>
+                        <time>{lastActivity.time}</time>
+                      </span>
+                    ) : (
+                      <span className="contact-note">{customer.phone || presentation.note}</span>
+                    )}
                   </span>
                   <span
                     className={`contact-amount balance-badge balance-${balancePresentation.tone}`}
@@ -2218,8 +2232,85 @@ function App() {
         </footer>
       </aside>
 
+      {whatsappV2NavigationEnabled && (
+        <section
+          className="mobile-inbox"
+          aria-label="Customer Inbox"
+          aria-hidden={!mobileInboxOpen}
+        >
+          <header className="mobile-inbox-header">
+            <div className="brand-mark"><Icon name="book" size={19} /></div>
+            <h1>Customer Inbox</h1>
+            <button
+              type="button"
+              className="add-contact"
+              aria-label="Add customer"
+              title="Add customer"
+              onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
+            >
+              <Icon name="plus" size={18} />
+            </button>
+          </header>
+          <nav className="mobile-inbox-list" aria-label="Customers">
+            {mobileVisibleCustomers.map((customer) => {
+              const presentation = getCustomerPresentation(customer.name)
+              const balancePresentation = getBalancePresentation(ledger[customer.id] ?? 0)
+              const lastActivity = getCustomerLastActivity(messages, customer.id)
+              return (
+                <button
+                  type="button"
+                  className="mobile-inbox-row"
+                  key={customer.id}
+                  onClick={() => {
+                    setActiveCustomerId(customer.id)
+                    setMobileInboxOpen(false)
+                  }}
+                  aria-label={`${customer.name}, ${balancePresentation.label}`}
+                >
+                  <Avatar initials={presentation.initials} color={presentation.color} />
+                  <span className="mobile-inbox-copy">
+                    <span className="mobile-inbox-name">{customer.name}</span>
+                    <strong className={`balance-${balancePresentation.tone}`}>
+                      {ledgerSyncing ? 'Updating…' : balancePresentation.label}
+                    </strong>
+                    <span className="mobile-inbox-activity">
+                      {messagesLoading ? 'Loading activity…' : lastActivity.text}
+                    </span>
+                  </span>
+                  <time className="mobile-inbox-time">{lastActivity.time}</time>
+                </button>
+              )
+            })}
+            {mobileVisibleCustomers.length === 0 && (
+              <div className="mobile-inbox-empty">
+                <strong>{customers.length ? 'No matching customers' : 'No customers yet'}</strong>
+                {!customers.length && (
+                  <button
+                    type="button"
+                    className="customer-primary"
+                    onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
+                  >
+                    Add your first customer
+                  </button>
+                )}
+              </div>
+            )}
+          </nav>
+        </section>
+      )}
+
       <section className="chat-panel" aria-label="BolKhata conversation">
         <header className="chat-header">
+          {whatsappV2NavigationEnabled && (
+            <button
+              type="button"
+              className="mobile-inbox-back"
+              aria-label="Back to customer inbox"
+              onClick={() => setMobileInboxOpen(true)}
+            >
+              ‹ Inbox
+            </button>
+          )}
           <div className="mobile-brand"><div className="brand-mark"><Icon name="book" size={18} /></div>bol<span>khata</span></div>
           <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
