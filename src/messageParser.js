@@ -68,7 +68,7 @@ function containsPhrase(text, phrase) {
 const intentPhrases = {
   loan: [
     'liya', 'liye', 'lia', 'borrowed', 'udhaar', 'udhaar li', 'karz li', 'took',
-    'udhar', 'saman diya',
+    'udhar', 'उधार', 'saman diya',
     'udhaar karaya', 'udhaar karwaya', 'उधार लिए', 'उधार लिया', 'उधार ली',
     'उधार कराया', 'उधार करवाया', 'लिहलस', 'लिहले', 'लिहलें',
     'लेले', 'लेलस', 'लेलें', 'उधार लेले', 'उधार लेलस',
@@ -81,7 +81,7 @@ const intentPhrases = {
   repayment: [
     'wapas', 'chuka', 'lota', 'paid', 'paid back', 'gave', 'repaid', 'returned',
     'payment',
-    'jama',
+    'jama', 'जमा',
     'jama kiya', 'jama karaya', 'jama karwaya', 'jama kar diya',
     'jama hua', 'जमा किए', 'जमा किया', 'जमा कराया', 'जमा करवाया',
     'जमा कर दिया', 'जमा हुआ', 'জমা', 'জমা দিল', 'জমা দিলে',

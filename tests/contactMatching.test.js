@@ -15,6 +15,39 @@ test('matches Hindi-script names to canonical ledger names', () => {
   assert.equal(getContactName('गीता दीदी'), 'Geeta didi')
 })
 
+test('matches full Devanagari, Latin, and mixed-script customer names', () => {
+  const customers = [
+    { id: 'ramesh', name: 'Ramesh Sharma' },
+    { id: 'sita', name: 'सीता देवी' },
+    { id: 'mohan', name: 'मोहन लाल' },
+    { id: 'deepak', name: 'Deepak' },
+  ]
+  const cases = [
+    ['रमेश शर्मा', 'ramesh'],
+    ['सीता देवी', 'sita'],
+    ['मोहन लाल', 'mohan'],
+    ['Deepak', 'deepak'],
+    ['रमेश Sharma', 'ramesh'],
+    ['Sita देवी', 'sita'],
+  ]
+
+  for (const [text, id] of cases) {
+    const match = matchCustomer(text, customers)
+    assert.equal(match.status, 'matched', text)
+    assert.equal(match.contact.id, id, text)
+  }
+})
+
+test('preserves Devanagari vowel marks to distinguish similar customer names', () => {
+  const match = matchCustomer('सीता देवी', [
+    { id: 'sita', name: 'सीता देवी' },
+    { id: 'sita-short-vowel', name: 'सिता देवी' },
+  ])
+
+  assert.equal(match.status, 'matched')
+  assert.equal(match.contact.id, 'sita')
+})
+
 test('matches normalized names within Hindi transaction phrases', () => {
   assert.equal(getContactName('रमेश ने 500 उधार लिए'), 'Ramesh')
   assert.equal(getContactName('शर्मा   जी ने 1200 जमा किया'), 'Sharma ji')
@@ -120,7 +153,7 @@ test('exact customer name wins over a shorter colliding name', () => {
   assert.equal(short.contact.id, 'kiran')
 })
 
-test('duplicate exact customer names remain ambiguous and never choose by ordering', () => {
+test('legacy duplicate exact names remain ambiguous instead of choosing by ordering', () => {
   const match = matchCustomer('Ramesh 150 jama', [
     { id: 'ramesh-one', name: 'Ramesh' },
     { id: 'ramesh-two', name: 'Ramesh' },

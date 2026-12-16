@@ -17,6 +17,11 @@ test('mobile menu exposes customer search, archive, restore, history, and PDF ac
     assert.ok(appSource.includes(label), `mobile customer actions should include ${label}`)
   }
 
+  assert.ok(appSource.includes('aria-label="Open customer list"'))
+  assert.match(appSource, /role="dialog"[\s\S]*?aria-modal="true"[\s\S]*?aria-label="Customer list"/)
+  assert.ok(appSource.includes('className="mobile-customer-option"'))
+  assert.match(styles, /\.mobile-customer-option\s*\{[^}]*min-height:\s*52px/s)
+  assert.match(styles, /\.mobile-drawer-scrim\s*\{[^}]*position:\s*absolute/s)
   assert.match(styles, /\.mobile-customer-menu\s*\{[^}]*width:\s*min\(320px,\s*calc\(100vw\s*-\s*20px\)\)[^}]*max-width:\s*calc\(100vw\s*-\s*20px\)/s)
   assert.match(styles, /\.chat-header\s*>\s*\.reset-button,[\s\S]*?\.chat-header\s*>\s*\.chat-date\s*\{\s*display:\s*none;/)
   assert.match(appSource, /className="reset-button download-pdf-button"[\s\S]*?onClick=\{downloadCurrentLedger\}/)

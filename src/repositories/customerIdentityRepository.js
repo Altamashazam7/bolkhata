@@ -1,12 +1,12 @@
 import { supabase } from '../lib/supabase'
 import { getAuthenticatedUserId } from '../lib/currentUser.js'
-import { normalizeName } from '../contactMatching.js'
+import { normalizeAlias } from '../contactMatching.js'
 import { assertAliasCanBeConfirmed, buildConfirmedAlias } from '../customerIdentity.js'
 
 export const customerIdentityRepository = {
   async confirmAlias({ customerId, alias, sourceLanguage }, expectedUserId) {
     const userId = await getAuthenticatedUserId(expectedUserId)
-    const normalizedAlias = normalizeName(alias)
+    const normalizedAlias = normalizeAlias(alias)
     if (!normalizedAlias) throw new Error('Alias is required.')
 
     const { data: existing, error: lookupError } = await supabase

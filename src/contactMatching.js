@@ -12,6 +12,14 @@ export function normalizeName(value) {
   return value
     .normalize('NFKC')
     .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim()
+}
+
+export function normalizeAlias(value) {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
 }

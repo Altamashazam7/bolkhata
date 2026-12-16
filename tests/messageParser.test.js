@@ -199,6 +199,55 @@ test('uses the active customer for shorthand entries without a name', () => {
   )
 })
 
+test('uses the active chat for Roman and Hindi loan and repayment shorthand', () => {
+  const activeCustomer = { id: 'ramesh-id', name: 'Ramesh Sharma' }
+  const customers = [activeCustomer, { id: 'sita-id', name: 'सीता देवी' }]
+  const cases = [
+    ['500 udhar', 500, 'loan'],
+    ['200 jama', 200, 'repayment'],
+    ['500 उधार', 500, 'loan'],
+    ['200 जमा', 200, 'repayment'],
+    ['उधार 500', 500, 'loan'],
+    ['जमा 200', 200, 'repayment'],
+  ]
+
+  for (const [text, amount, transactionType] of cases) {
+    assert.deepEqual(
+      parseMessage(text, {}, [], customers, activeCustomer.name, activeCustomer.id),
+      {
+        kind: 'confirmation',
+        contact: activeCustomer.name,
+        amount,
+        transactionType,
+      },
+      text,
+    )
+  }
+})
+
+test('parses transactions for full Devanagari and mixed-script customer names', () => {
+  const customers = [
+    { id: 'ramesh-id', name: 'Ramesh Sharma' },
+    { id: 'sita-id', name: 'सीता देवी' },
+    { id: 'mohan-id', name: 'मोहन लाल' },
+    { id: 'deepak-id', name: 'Deepak' },
+  ]
+  const cases = [
+    ['रमेश शर्मा 500 उधार', 'Ramesh Sharma', 500, 'loan'],
+    ['Sita देवी 200 जमा', 'सीता देवी', 200, 'repayment'],
+    ['मोहन लाल 100 उधार', 'मोहन लाल', 100, 'loan'],
+    ['Deepak 30 jama', 'Deepak', 30, 'repayment'],
+  ]
+
+  for (const [text, contact, amount, transactionType] of cases) {
+    assert.deepEqual(
+      parseMessage(text, {}, [], customers),
+      { kind: 'confirmation', contact, amount, transactionType },
+      text,
+    )
+  }
+})
+
 test('parses real shopkeeper shorthand without ne-liye grammar', () => {
   const customers = [
     { name: 'Kiran' },
@@ -332,7 +381,7 @@ test('an unmatched Hindi customer name never falls back to the active customer',
   )
 })
 
-test('same-name customer ambiguity requires an explicit customer choice', () => {
+test('legacy duplicate-name ambiguity requires an explicit customer choice', () => {
   const customers = [
     { id: 'ramesh-one', name: 'Ramesh' },
     { id: 'ramesh-two', name: 'Ramesh' },

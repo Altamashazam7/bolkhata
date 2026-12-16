@@ -1,4 +1,4 @@
-import { normalizeName } from './contactMatching.js'
+import { normalizeAlias } from './contactMatching.js'
 
 export function buildConfirmedAlias({
   userId,
@@ -8,7 +8,7 @@ export function buildConfirmedAlias({
   existing,
   now = new Date().toISOString(),
 }) {
-  const normalizedAlias = normalizeName(alias)
+  const normalizedAlias = normalizeAlias(alias)
   if (!normalizedAlias) throw new Error('Alias is required.')
 
   return {

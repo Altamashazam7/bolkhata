@@ -101,6 +101,8 @@ function Icon({ name, size = 20 }) {
   const paths = {
     search: <><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></>,
     more: <><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></>,
+    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
+    close: <><path d="m18 6-12 12M6 6l12 12" /></>,
     paperclip: <path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" />,
     mic: <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></>,
     send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
@@ -794,6 +796,17 @@ function App() {
   const messageWrites = useRef(Promise.resolve())
   const messagesRef = useRef(initialMessages)
   const authUserIdRef = useRef(null)
+  useEffect(() => {
+    if (!mobileCustomerMenuOpen) return undefined
+
+    function closeDrawerOnEscape(event) {
+      if (event.key === 'Escape') setMobileCustomerMenuOpen(false)
+    }
+
+    window.addEventListener('keydown', closeDrawerOnEscape)
+    return () => window.removeEventListener('keydown', closeDrawerOnEscape)
+  }, [mobileCustomerMenuOpen])
+
   const requestAccountRefresh = useCallback(() => {
     setLedgerSyncing(true)
     setDataReload((current) => current + 1)
@@ -2208,145 +2221,176 @@ function App() {
             <button
               type="button"
               className="icon-button mobile-menu"
-              aria-label="Customer options"
+              aria-label="Open customer list"
+              aria-controls={mobileCustomerMenuOpen ? 'mobile-customer-drawer' : undefined}
               aria-expanded={mobileCustomerMenuOpen}
               onClick={() => setMobileCustomerMenuOpen((current) => !current)}
             >
-              <Icon name="more" size={20} />
+              <Icon name="menu" size={20} />
             </button>
             {mobileCustomerMenuOpen && (
-              <div className="customer-menu mobile-customer-menu" role="region" aria-label="Customer options">
-                <label className="mobile-customer-search">
-                  <Icon name="search" size={16} />
-                  <input
-                    type="search"
-                    value={customerSearch}
-                    onChange={(event) => setCustomerSearch(event.target.value)}
-                    placeholder="Search customers"
-                    aria-label="Search customers"
-                  />
-                </label>
-                {getCustomerSwitchOptions(mobileVisibleCustomers, activeCustomerId).map((customer) => (
-                  <button
-                    key={customer.id}
-                    type="button"
-                    aria-current={customer.isActive ? 'page' : undefined}
-                    onClick={() => {
-                      setActiveCustomerId(customer.id)
-                      setMobileCustomerMenuOpen(false)
-                    }}
-                  >
-                    {customer.name}{customer.isActive ? ' · Current' : ''}
-                  </button>
-                ))}
-                {mobileVisibleCustomers.length === 0 && (
-                  <p className="mobile-customer-empty">No matching customers.</p>
-                )}
-                {visibleArchivedCustomers.length > 0 && (
-                  <>
-                    <div className="customer-menu-divider" />
-                    <strong className="mobile-archived-heading">Archived customers</strong>
-                    {visibleArchivedCustomers.map((customer) => (
-                      <div className="mobile-archived-customer" key={customer.id}>
-                        <span>{customer.name}</span>
-                        <button
-                          type="button"
-                          disabled={ledgerSyncing}
-                          onClick={() => {
-                            void handleRestoreCustomer(customer)
-                          }}
-                        >
-                          Restore
-                        </button>
-                      </div>
-                    ))}
-                  </>
-                )}
-                <div className="customer-menu-divider" />
-                {reminderUrl && (
-                  <a
-                    className="mobile-menu-link"
-                    href={reminderUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Send Reminder
-                  </a>
-                )}
+              <div
+                className="mobile-drawer-overlay"
+              >
                 <button
                   type="button"
-                  onClick={() => {
-                    setMobileCustomerMenuOpen(false)
-                    setCustomerDialog({ mode: 'create', customer: null })
-                  }}
+                  className="mobile-drawer-scrim"
+                  aria-label="Close customer list"
+                  onClick={() => setMobileCustomerMenuOpen(false)}
+                />
+                <section
+                  className="customer-menu mobile-customer-menu"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Customer list"
+                  id="mobile-customer-drawer"
                 >
-                  Add customer
-                </button>
-                <button
-                  type="button"
-                  disabled={!activeCustomer || ledgerSyncing}
-                  onClick={() => {
-                    setMobileCustomerMenuOpen(false)
-                    setCustomerDialog({ mode: 'edit', customer: activeCustomer })
-                  }}
-                >
-                  Edit customer
-                </button>
-                <button
-                  type="button"
-                  disabled={!activeCustomer || ledgerSyncing}
-                  onClick={() => {
-                    setMobileCustomerMenuOpen(false)
-                    setCustomerDialog({
-                      mode: 'archive',
-                      customer: activeCustomer,
-                      balance: ledger[activeCustomer.id] ?? 0,
-                    })
-                  }}
-                >
-                  Archive customer
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!activeCustomer || ledgerSyncing}
-                  onClick={() => {
-                    setMobileCustomerMenuOpen(false)
-                    setTransactionHistoryCustomerId(activeCustomer.id)
-                  }}
-                >
-                  Transaction history
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileCustomerMenuOpen(false)
-                    void clearConversationHistory()
-                  }}
-                >
-                  Clear chat history
-                </button>
-                {activeCustomer && (
+                  <header className="mobile-drawer-header">
+                    <strong>Your chats</strong>
+                    <button
+                      type="button"
+                      className="mobile-drawer-close"
+                      aria-label="Close customer list"
+                      onClick={() => setMobileCustomerMenuOpen(false)}
+                    >
+                      <Icon name="close" size={20} />
+                    </button>
+                  </header>
+                  <label className="mobile-customer-search">
+                    <Icon name="search" size={16} />
+                    <input
+                      type="search"
+                      value={customerSearch}
+                      onChange={(event) => setCustomerSearch(event.target.value)}
+                      placeholder="Search customers"
+                      aria-label="Search customers"
+                      autoFocus
+                    />
+                  </label>
+                  {getCustomerSwitchOptions(mobileVisibleCustomers, activeCustomerId).map((customer) => (
+                    <button
+                      key={customer.id}
+                      type="button"
+                      className="mobile-customer-option"
+                      aria-current={customer.isActive ? 'page' : undefined}
+                      onClick={() => {
+                        setActiveCustomerId(customer.id)
+                        setMobileCustomerMenuOpen(false)
+                      }}
+                    >
+                      <span>{customer.name}</span>
+                      {customer.isActive && <span className="mobile-current-label">Current</span>}
+                    </button>
+                  ))}
+                  {mobileVisibleCustomers.length === 0 && (
+                    <p className="mobile-customer-empty">No matching customers.</p>
+                  )}
+                  {visibleArchivedCustomers.length > 0 && (
+                    <>
+                      <div className="customer-menu-divider" />
+                      <strong className="mobile-archived-heading">Archived customers</strong>
+                      {visibleArchivedCustomers.map((customer) => (
+                        <div className="mobile-archived-customer" key={customer.id}>
+                          <span>{customer.name}</span>
+                          <button
+                            type="button"
+                            disabled={ledgerSyncing}
+                            onClick={() => {
+                              void handleRestoreCustomer(customer)
+                            }}
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                  <div className="customer-menu-divider" />
+                  {reminderUrl && (
+                    <a
+                      className="mobile-menu-link"
+                      href={reminderUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Send Reminder
+                    </a>
+                  )}
                   <button
                     type="button"
-                    disabled={!pdfExporter || pdfExporting || ledgerSyncing}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
-                      void downloadCurrentLedger()
+                      setCustomerDialog({ mode: 'create', customer: null })
                     }}
                   >
-                    {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
+                    Add customer
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileCustomerMenuOpen(false)
-                    void handleLogout()
-                  }}
-                >
-                  Logout
-                </button>
+                  <button
+                    type="button"
+                    disabled={!activeCustomer || ledgerSyncing}
+                    onClick={() => {
+                      setMobileCustomerMenuOpen(false)
+                      setCustomerDialog({ mode: 'edit', customer: activeCustomer })
+                    }}
+                  >
+                    Edit customer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!activeCustomer || ledgerSyncing}
+                    onClick={() => {
+                      setMobileCustomerMenuOpen(false)
+                      setCustomerDialog({
+                        mode: 'archive',
+                        customer: activeCustomer,
+                        balance: ledger[activeCustomer.id] ?? 0,
+                      })
+                    }}
+                  >
+                    Archive customer
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!activeCustomer || ledgerSyncing}
+                    onClick={() => {
+                      setMobileCustomerMenuOpen(false)
+                      setTransactionHistoryCustomerId(activeCustomer.id)
+                    }}
+                  >
+                    Transaction history
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileCustomerMenuOpen(false)
+                      void clearConversationHistory()
+                    }}
+                  >
+                    Clear chat history
+                  </button>
+                  {activeCustomer && (
+                    <button
+                      type="button"
+                      disabled={!pdfExporter || pdfExporting || ledgerSyncing}
+                      onClick={() => {
+                        setMobileCustomerMenuOpen(false)
+                        void downloadCurrentLedger()
+                      }}
+                    >
+                      {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileCustomerMenuOpen(false)
+                      void handleLogout()
+                    }}
+                  >
+                    Logout
+                  </button>
+                </section>
               </div>
             )}
           </div>
