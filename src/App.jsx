@@ -80,6 +80,7 @@ import { createAccountSyncChannel } from './accountSync.js'
 import {
   clearInboxCache,
   createInboxCacheSnapshot,
+  isInboxCacheDowngrade,
   readBootInboxCache,
   readInboxCache,
   writeInboxCache,
@@ -1393,8 +1394,9 @@ function App() {
   }, [authenticatedUserId, debouncedCustomerSearch, customers, isOnline])
 
   useEffect(() => {
+    if (ledgerDataStale) return
     setLedger(buildLedger(allCustomers, transactions))
-  }, [allCustomers, transactions])
+  }, [allCustomers, transactions, ledgerDataStale])
 
   useEffect(() => {
     const now = Date.now()
@@ -1455,7 +1457,7 @@ function App() {
         setMobileInboxOpen(whatsappV2NavigationEnabled)
         if (userId) {
           const cachedInbox = readInboxCache(userId)
-          if (cachedInbox) {
+          if (cachedInbox?.customers.length) {
             const activeCustomers = cachedInbox.customers.filter((customer) => !customer.archived)
             setTransactions([])
             setAllCustomers(cachedInbox.customers)
@@ -1682,6 +1684,42 @@ function App() {
         if (!active) return
         const activeCustomers = storedCustomers.filter((customer) => !customer.archived)
         const storedLedger = buildLedger(storedCustomers, storedTransactions)
+        const activity = hasCachedInbox
+          ? cachedActivity
+          : getInboxActivity(storedCustomers, messagesRef.current)
+        const snapshot = createInboxCacheSnapshot({
+          userId: authenticatedUserId,
+          customers: storedCustomers,
+          balances: storedLedger,
+          activity,
+          summary: getInboxSummary(storedCustomers, storedLedger, storedTransactions),
+        })
+        const existingCache = readInboxCache(authenticatedUserId)
+        if (existingCache && isInboxCacheDowngrade(existingCache, snapshot)) {
+          const cachedCustomers = existingCache.customers.filter((customer) => !customer.archived)
+          setAllCustomers(existingCache.customers)
+          setCustomers(cachedCustomers)
+          setLedger(existingCache.balances)
+          setCachedActivity(existingCache.activity)
+          setCachedTodayCollection(existingCache.summary.todayCollection ?? 0)
+          setInboxUpdatedAt(existingCache.updatedAt)
+          setHasCachedInbox(true)
+          setActiveCustomerId((current) =>
+            cachedCustomers.some((customer) => customer.id === current)
+              ? current
+              : cachedCustomers[0]?.id ?? null,
+          )
+          setDataOwnerUserId(authenticatedUserId)
+          setDataLoadError('')
+          setLedgerSyncing(false)
+          setMessagesLoading(false)
+          setLedgerDataStale(true)
+          setActivityDataStale(true)
+          showNotice('Server data was incomplete. Keeping your cached customers and balances.', 'warning')
+          return
+        }
+
+        const cacheWritten = writeInboxCache(snapshot)
         setTransactions(storedTransactions)
         setAllCustomers(storedCustomers)
         setCustomers(activeCustomers)
@@ -1694,21 +1732,10 @@ function App() {
         setDataOwnerUserId(authenticatedUserId)
         setDataLoadError('')
         setLedgerSyncing(false)
-        const activity = hasCachedInbox
-          ? cachedActivity
-          : getInboxActivity(storedCustomers, messagesRef.current)
-        const snapshot = createInboxCacheSnapshot({
-          userId: authenticatedUserId,
-          customers: storedCustomers,
-          balances: storedLedger,
-          activity,
-          summary: getInboxSummary(storedCustomers, storedLedger, storedTransactions),
-        })
-        writeInboxCache(snapshot)
         setCachedActivity(activity)
         setCachedTodayCollection(snapshot.summary.todayCollection)
         setInboxUpdatedAt(snapshot.updatedAt)
-        setHasCachedInbox(true)
+        setHasCachedInbox(cacheWritten || Boolean(existingCache?.customers.length))
         setLedgerDataStale(false)
         if (activeCustomers.length === 0) {
           setMessagesLoading(false)
@@ -3193,7 +3220,13 @@ function App() {
             })}
             {!customerSearch.trim() && mobileVisibleCustomers.length === 0 && (
               <div className="mobile-inbox-empty">
-                <strong>{customers.length ? 'No matching customers' : 'No customers yet'}</strong>
+                <strong>
+                  {customers.length
+                    ? 'No matching customers'
+                    : allCustomers.length
+                      ? 'No active customers'
+                      : 'No customers yet'}
+                </strong>
                 {!customers.length && (
                   <button
                     type="button"
@@ -3226,7 +3259,9 @@ function App() {
           <div className="mobile-brand"><div className="brand-mark"><Icon name="book" size={18} /></div>bol<span>khata</span></div>
           <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
-            <strong>{activeCustomer?.name ?? 'No customers yet'}</strong>
+            <strong>
+              {activeCustomer?.name ?? (allCustomers.length ? 'No active customer' : 'No customers yet')}
+            </strong>
             <span className={`chat-header-balance balance-${activeBalancePresentation.tone}`}>
               {getDisplayedBalanceLabel(activeBalancePresentation, inboxDataStale)}
             </span>

@@ -2,23 +2,44 @@ export const INBOX_CACHE_VERSION = 2
 
 const CACHE_KEY_PREFIX = `bolkhata:inbox:v${INBOX_CACHE_VERSION}:`
 const ACTIVE_ACCOUNT_KEY = 'bolkhata:inbox:active-account'
+const CACHE_STALE_AFTER_MS = 24 * 60 * 60 * 1000
 
 function getCacheKey(userId) {
   return `${CACHE_KEY_PREFIX}${encodeURIComponent(userId)}`
 }
 
 function isValidCache(cache, userId) {
-  return cache &&
+  const customers = cache?.customers
+  const balances = cache?.balances
+  const activity = cache?.activity
+  const validMetadata = cache &&
     cache.version === INBOX_CACHE_VERSION &&
     cache.userId === userId &&
-    Array.isArray(cache.customers) &&
-    cache.balances &&
-    typeof cache.balances === 'object' &&
-    cache.activity &&
-    typeof cache.activity === 'object' &&
+    Array.isArray(customers) &&
+    customers.every((customer) =>
+      customer && typeof customer.id === 'string' && customer.id.length > 0,
+    ) &&
+    new Set(customers.map(({ id }) => id)).size === customers.length &&
+    balances &&
+    typeof balances === 'object' &&
+    !Array.isArray(balances) &&
+    activity &&
+    typeof activity === 'object' &&
+    !Array.isArray(activity) &&
     cache.summary &&
     typeof cache.summary === 'object' &&
+    !Array.isArray(cache.summary) &&
     Number.isFinite(Date.parse(cache.updatedAt))
+  if (!validMetadata) return false
+
+  return customers.every(({ id }) =>
+    Object.prototype.hasOwnProperty.call(balances, id) &&
+    Number.isFinite(balances[id]) &&
+    Object.prototype.hasOwnProperty.call(activity, id) &&
+    activity[id] &&
+    typeof activity[id].text === 'string' &&
+    typeof activity[id].time === 'string',
+  )
 }
 
 export function createInboxCacheSnapshot({
@@ -60,14 +81,49 @@ export function readInboxCache(userId, storage) {
   }
 }
 
+export function inspectInboxCache(userId, storage, now = Date.now()) {
+  if (!userId) return { state: 'no-cache', population: 'empty', stale: false, cache: null }
+
+  try {
+    const target = storage ?? globalThis.localStorage
+    const stored = target.getItem(getCacheKey(userId))
+    if (!stored) {
+      return { state: 'no-cache', population: 'empty', stale: false, cache: null }
+    }
+
+    let cache
+    try {
+      cache = JSON.parse(stored)
+    } catch {
+      return { state: 'corrupted', population: 'unknown', stale: true, cache: null }
+    }
+    if (!isValidCache(cache, userId)) {
+      return { state: 'corrupted', population: 'unknown', stale: true, cache: null }
+    }
+
+    const population = cache.customers.length ? 'populated' : 'empty'
+    const stale = now - Date.parse(cache.updatedAt) > CACHE_STALE_AFTER_MS
+    return {
+      state: population === 'empty' ? 'empty' : stale ? 'stale' : 'populated',
+      population,
+      stale,
+      cache,
+    }
+  } catch (error) {
+    console.error('Could not inspect the cached customer inbox:', error)
+    return { state: 'unavailable', population: 'unknown', stale: true, cache: null }
+  }
+}
+
 export function readBootInboxCache(storage) {
   try {
     const target = storage ?? globalThis.localStorage
     const activeUserId = target.getItem(ACTIVE_ACCOUNT_KEY)
     if (activeUserId) {
-      const activeCache = readInboxCache(activeUserId, target)
-      if (activeCache) return activeCache
+      const activeCache = inspectInboxCache(activeUserId, target)
+      if (activeCache.population === 'populated') return activeCache.cache
       target.removeItem(ACTIVE_ACCOUNT_KEY)
+      return null
     }
 
     const candidateKeys = []
@@ -79,8 +135,8 @@ export function readBootInboxCache(storage) {
     const validCaches = []
     for (const key of candidateKeys) {
       const userId = decodeURIComponent(key.slice(CACHE_KEY_PREFIX.length))
-      const cache = readInboxCache(userId, target)
-      if (cache) validCaches.push(cache)
+      const cache = inspectInboxCache(userId, target)
+      if (cache.population === 'populated') validCaches.push(cache.cache)
     }
 
     if (validCaches.length !== 1) return null
@@ -92,11 +148,33 @@ export function readBootInboxCache(storage) {
   }
 }
 
+export function isInboxCacheDowngrade(existingCache, incomingCache) {
+  if (!existingCache?.customers?.length) return false
+  if (
+    !incomingCache?.customers?.length ||
+    !isValidCache(incomingCache, incomingCache.userId)
+  ) return true
+
+  const incomingCustomerIds = new Set(
+    incomingCache.customers.map(({ id }) => id),
+  )
+  return existingCache.customers.some(({ id }) => !incomingCustomerIds.has(id))
+}
+
 export function writeInboxCache(cache, storage) {
   if (!cache?.userId || !isValidCache(cache, cache.userId)) return false
+  if (cache.customers.length === 0) {
+    console.warn('Skipped writing an empty customer inbox snapshot.')
+    return false
+  }
 
   try {
     const target = storage ?? globalThis.localStorage
+    const existingCache = readInboxCache(cache.userId, target)
+    if (existingCache && isInboxCacheDowngrade(existingCache, cache)) {
+      console.warn('Skipped a customer inbox cache downgrade.')
+      return false
+    }
     target.setItem(getCacheKey(cache.userId), JSON.stringify(cache))
     target.setItem(ACTIVE_ACCOUNT_KEY, cache.userId)
     return true

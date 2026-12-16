@@ -315,5 +315,5 @@ test('new accounts show an explicit empty-ledger bootstrap state', async () => {
   )
 
   assert.match(appSource, /allCustomers\.length === 0 \? 'No customers yet\.'/)
-  assert.match(appSource, /activeContact \|\| 'No customers yet'/)
+  assert.match(appSource, /activeCustomer\?\.name \?\? \(allCustomers\.length \? 'No active customer' : 'No customers yet'\)/)
 })

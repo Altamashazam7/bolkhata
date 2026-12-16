@@ -4,6 +4,8 @@ import {
   INBOX_CACHE_VERSION,
   clearInboxCache,
   createInboxCacheSnapshot,
+  inspectInboxCache,
+  isInboxCacheDowngrade,
   readBootInboxCache,
   readInboxCache,
   writeInboxCache,
@@ -77,6 +79,77 @@ test('restores a single cached account at boot before authentication completes',
   assert.equal(storage.getItem('bolkhata:inbox:active-account'), 'account-a')
 })
 
+test('classifies missing, empty, populated, and stale cache states', () => {
+  const storage = createStorage()
+  assert.equal(inspectInboxCache('account-a', storage).state, 'no-cache')
+
+  const emptySnapshot = createSnapshot('account-a', {
+    customers: [],
+    balances: {},
+    activity: {},
+    summary: { todayCollection: 0 },
+  })
+  storage.setItem(
+    `bolkhata:inbox:v${INBOX_CACHE_VERSION}:account-a`,
+    JSON.stringify(emptySnapshot),
+  )
+  assert.equal(inspectInboxCache('account-a', storage).state, 'empty')
+  assert.equal(readBootInboxCache(storage), null)
+
+  const populatedSnapshot = createSnapshot('account-b')
+  storage.setItem(
+    `bolkhata:inbox:v${INBOX_CACHE_VERSION}:account-b`,
+    JSON.stringify(populatedSnapshot),
+  )
+  const populated = inspectInboxCache('account-b', storage, Date.parse('2026-12-18T00:00:00.000Z'))
+  assert.equal(populated.state, 'stale')
+  assert.equal(populated.population, 'populated')
+  assert.equal(populated.stale, true)
+})
+
+test('rejects empty snapshots instead of persisting an empty inbox', () => {
+  const storage = createStorage()
+  const emptySnapshot = createSnapshot('account-a', {
+    customers: [],
+    balances: {},
+    activity: {},
+    summary: { todayCollection: 0 },
+  })
+
+  assert.equal(writeInboxCache(emptySnapshot, storage), false)
+  assert.equal(inspectInboxCache('account-a', storage).state, 'no-cache')
+})
+
+test('reports corrupted snapshots and refuses to restore them', () => {
+  const storage = createStorage()
+  const key = `bolkhata:inbox:v${INBOX_CACHE_VERSION}:account-a`
+  storage.setItem(key, '{invalid')
+
+  assert.equal(inspectInboxCache('account-a', storage).state, 'corrupted')
+  assert.equal(readBootInboxCache(storage), null)
+})
+
+test('prevents a smaller incoming snapshot from downgrading populated cache', () => {
+  const storage = createStorage()
+  const original = createSnapshot('account-a', {
+    customers: [
+      { id: 'one', name: 'Ramesh', aliases: [] },
+      { id: 'two', name: 'Sita', aliases: [] },
+    ],
+    balances: { one: 500, two: 200 },
+    activity: {
+      one: { text: 'Recent activity', time: '10:00 AM' },
+      two: { text: 'Earlier activity', time: '9:00 AM' },
+    },
+  })
+  writeInboxCache(original, storage)
+
+  const smaller = createSnapshot('account-a')
+  assert.equal(isInboxCacheDowngrade(original, smaller), true)
+  assert.equal(writeInboxCache(smaller, storage), false)
+  assert.deepEqual(readInboxCache('account-a', storage), original)
+})
+
 test('does not guess between cached accounts when no active account is recorded', () => {
   const storage = createStorage()
   writeInboxCache(createSnapshot('account-a'), storage)
@@ -84,6 +157,16 @@ test('does not guess between cached accounts when no active account is recorded'
   storage.removeItem('bolkhata:inbox:active-account')
 
   assert.equal(readBootInboxCache(storage), null)
+})
+
+test('does not select another account when the active account cache is unavailable', () => {
+  const storage = createStorage()
+  storage.setItem('bolkhata:inbox:active-account', 'account-a')
+  writeInboxCache(createSnapshot('account-b'), storage)
+  storage.setItem('bolkhata:inbox:active-account', 'account-a')
+
+  assert.equal(readBootInboxCache(storage), null)
+  assert.equal(storage.getItem('bolkhata:inbox:active-account'), null)
 })
 
 test('isolates cached inbox data by account and clears it on logout', () => {

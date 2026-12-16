@@ -176,6 +176,12 @@ test('cached inbox renders during auth checks and auth failures stay read-only',
   assert.match(appSource, /const offlineReadOnly = !isOnline \|\| !authenticatedUserId \|\| authLoading \|\|\s*Boolean\(authLoadError\)/)
 })
 
+test('cached balances are not recalculated from an empty pre-sync transaction list', () => {
+  assert.match(appSource, /if \(ledgerDataStale\) return\s*setLedger\(buildLedger\(allCustomers, transactions\)\)/)
+  assert.match(appSource, /if \(existingCache && isInboxCacheDowngrade\(existingCache, snapshot\)\) \{[\s\S]*?setCustomers\(cachedCustomers\)/)
+  assert.match(appSource, /setLedger\(existingCache\.balances\)/)
+})
+
 test('offline add customer actions cannot open the customer dialog', () => {
   assert.match(appSource, /function openCustomerDialog\(dialog\) \{\s*if \(!requireOnlineForWrite\(\)\) return\s*setCustomerDialog\(dialog\)/)
   assert.match(appSource, /customerDialog && !offlineReadOnly/)
