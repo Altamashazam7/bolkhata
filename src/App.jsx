@@ -990,9 +990,10 @@ function App() {
   const collectionBreakdown = getCollectionBreakdown(customers, archivedCustomers, ledger)
   const todaySummary = buildTodaySummary(transactions)
   const searchedCustomers = filterCustomers(customers, customerSearch)
-  const visibleCustomers = whatsappV2NavigationEnabled
-    ? sortInboxCustomers(filterInboxCustomers(searchedCustomers, ledger, inboxFilter), ledger)
-    : searchedCustomers
+  const visibleCustomers = sortInboxCustomers(
+    filterInboxCustomers(searchedCustomers, ledger, inboxFilter),
+    ledger,
+  )
   const visibleArchivedCustomers = filterCustomers(archivedCustomers, customerSearch)
   const mobileVisibleCustomers = visibleCustomers
   const transactionHistoryCustomer = allCustomers.find(
@@ -2123,21 +2124,24 @@ function App() {
             <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
           </>
         ) : (
-          <section className="ledger-overview">
-            <div className="overview-copy">
-              <span className="eyebrow">TOTAL TO COLLECT</span>
-              <strong aria-live="polite">
-                {ledgerSyncing ? 'Updating…' : formatRupees(getOutstandingTotal(allCustomers, ledger))}
-              </strong>
-              <div className="collection-breakdown" aria-label="Collection breakdown">
-                <span>Active dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.activeDues)}</strong></span>
-                <span>Archived dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.archivedDues)}</strong></span>
-                <span>Advances <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.advanceTotal)}</strong></span>
+          <>
+            <section className="ledger-overview">
+              <div className="overview-copy">
+                <span className="eyebrow">TOTAL TO COLLECT</span>
+                <strong aria-live="polite">
+                  {ledgerSyncing ? 'Updating…' : formatRupees(getOutstandingTotal(allCustomers, ledger))}
+                </strong>
+                <div className="collection-breakdown" aria-label="Collection breakdown">
+                  <span>Active dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.activeDues)}</strong></span>
+                  <span>Archived dues <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.archivedDues)}</strong></span>
+                  <span>Advances <strong>{ledgerSyncing ? 'Updating…' : formatRupees(collectionBreakdown.advanceTotal)}</strong></span>
+                </div>
+                <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
               </div>
-              <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
-            </div>
-            <div className="overview-icon"><Icon name="book" size={21} /></div>
-          </section>
+              <div className="overview-icon"><Icon name="book" size={21} /></div>
+            </section>
+            <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
+          </>
         )}
 
         <label className="customer-search">

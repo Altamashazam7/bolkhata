@@ -12,6 +12,27 @@ import {
 const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
 const styles = await readFile(new URL('../src/App.css', import.meta.url), 'utf8')
 
+function getCssColor(selector, property) {
+  const rule = styles.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`))
+  assert.ok(rule, `Missing CSS rule for ${selector}`)
+  const color = rule[1].match(new RegExp(`${property}:\\s*(#[\\da-fA-F]{6})`))
+  assert.ok(color, `Missing ${property} color in ${selector}`)
+  return color[1]
+}
+
+function getContrastRatio(foreground, background) {
+  function luminance(color) {
+    const channels = color.match(/[\da-fA-F]{2}/g).map((channel) => {
+      const value = Number.parseInt(channel, 16) / 255
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+    })
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+  }
+
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
+  return (values[0] + 0.05) / (values[1] + 0.05)
+}
+
 test('inbox activity uses the latest message for that customer and confirmation amounts', () => {
   const messages = [
     { id: 'one', customerId: 'ramesh', text: 'Earlier', time: '9:00 AM' },
@@ -86,6 +107,29 @@ test('inbox filters due, advance, and settled customers without changing All', (
   assert.deepEqual(filterInboxCustomers(customers, balances, 'All'), customers)
 })
 
+test('desktop filters render in both navigation modes and collection text meets contrast target', () => {
+  assert.equal(
+    [...appSource.matchAll(/<InboxFilters selectedFilter=\{inboxFilter\}/g)].length,
+    3,
+  )
+  assert.match(styles, /\.inbox-filters button\s*\{[^}]*min-height:\s*40px/s)
+
+  const overviewBackground = getCssColor('\\.ledger-overview', 'background')
+  const breakdownText = getCssColor('\\.collection-breakdown', 'color')
+  const breakdownAmount = getCssColor('\\.collection-breakdown strong', 'color')
+  assert.ok(getContrastRatio(breakdownText, overviewBackground) >= 4.5)
+  assert.ok(getContrastRatio(breakdownAmount, overviewBackground) >= 4.5)
+})
+
+test('due badges use a high-contrast red and balance stands out from activity', () => {
+  const dueText = getCssColor('\\.balance-owed', 'color')
+  const dueBackground = getCssColor('\\.balance-owed', 'background')
+  assert.ok(getContrastRatio(dueText, dueBackground) >= 4.5)
+  assert.match(styles, /\.whatsapp-v2-navigation \.contact-amount\s*\{[^}]*font-size:\s*12px/s)
+  assert.match(styles, /\.mobile-inbox-copy > \.balance-owed\s*\{[^}]*color:\s*#991b1b/s)
+  assert.match(styles, /\.mobile-inbox-activity\s*\{[^}]*font-size:\s*10px/s)
+})
+
 test('feature-flagged inbox rows show customer, balance, activity, and activity time', () => {
   assert.match(appSource, /VITE_WHATSAPP_V2_NAVIGATION === 'true'/)
   assert.match(appSource, /aria-label="Customer Inbox"[\s\S]*?className="mobile-inbox-list"/)
@@ -94,7 +138,7 @@ test('feature-flagged inbox rows show customer, balance, activity, and activity 
   assert.match(appSource, /className="mobile-inbox-activity"[\s\S]*?lastActivity\.text/)
   assert.match(appSource, /className="mobile-inbox-time">\{lastActivity\.time\}/)
   assert.match(appSource, /className=\{`balance-badge balance-\$\{balancePresentation\.tone\}`\}/)
-  assert.match(appSource, /sortInboxCustomers\(filterInboxCustomers\(searchedCustomers, ledger, inboxFilter\), ledger\)/)
+  assert.match(appSource, /sortInboxCustomers\(\s*filterInboxCustomers\(searchedCustomers, ledger, inboxFilter\),\s*ledger,\s*\)/)
   assert.match(appSource, /getInboxBalancePresentation\(ledger\[customer\.id\] \?\? 0\)/)
 })
 
