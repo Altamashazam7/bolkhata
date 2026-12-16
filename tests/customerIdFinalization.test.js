@@ -5,10 +5,10 @@ import { buildLedger } from '../src/ledger.js'
 import { resolveCustomerSelection } from '../src/customerSelection.js'
 import { matchCustomer } from '../src/contactMatching.js'
 
-test('duplicate names remain separate customer IDs and retain a shared total', () => {
+test('distinct customer names retain separate IDs and contribute to the shared total', () => {
   const customers = [
-    { id: 'customer-a', name: 'Ramesh' },
-    { id: 'customer-b', name: 'Ramesh' },
+    { id: 'customer-a', name: 'Ramesh Kumar' },
+    { id: 'customer-b', name: 'Ramesh Milk Wala' },
   ]
   const transactions = [
     { customerId: 'customer-a', transactionType: 'loan', amount: 500 },
@@ -25,7 +25,7 @@ test('duplicate names remain separate customer IDs and retain a shared total', (
   )
 })
 
-test('customer picker never resolves a duplicate name without an explicit customer ID', () => {
+test('legacy duplicate-name data never resolves without an explicit customer ID', () => {
   const customers = [
     { id: 'customer-a', name: 'Ramesh' },
     { id: 'customer-b', name: 'Ramesh' },
@@ -43,7 +43,7 @@ test('customer picker never resolves a duplicate name without an explicit custom
   assert.equal(resolveCustomerSelection(message, null, customers), null)
 })
 
-test('chat matching asks for customer selection when duplicate names are exact matches', () => {
+test('legacy duplicate-name data requires explicit identity review', () => {
   const match = matchCustomer('Ramesh ne 500 udhaar liye', [
     { id: 'customer-a', name: 'Ramesh' },
     { id: 'customer-b', name: 'Ramesh' },
@@ -57,16 +57,12 @@ test('chat matching asks for customer selection when duplicate names are exact m
   )
 })
 
-test('migration drops duplicate-name uniqueness and creates migration risk reporting', async () => {
+test('latest migration restores unique names after checking for unresolved duplicates', async () => {
   const migration = await readFile(
-    new URL('../supabase/migrations/20261215000000_duplicate_customer_name_ids.sql', import.meta.url),
+    new URL('../supabase/migrations/20261216000000_unique_customer_names.sql', import.meta.url),
     'utf8',
   )
 
-  assert.match(migration, /drop index if exists public\.customers_user_name_key/)
-  assert.match(migration, /drop index if exists public\.customers_user_normalized_name_key/)
-  assert.match(migration, /customer_aliases_user_customer_alias_key/)
-  assert.match(migration, /duplicate_customer_name/)
-  assert.match(migration, /ambiguous_message_name/)
-  assert.match(migration, /unknown_message_name/)
+  assert.match(migration, /Cannot enforce unique customer names/)
+  assert.match(migration, /create unique index if not exists customers_user_name_key/)
 })

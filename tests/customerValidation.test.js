@@ -2,22 +2,35 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
+  DUPLICATE_CUSTOMER_NAME_MESSAGE,
   hasDuplicateCustomerName,
   hasDuplicateCustomerPhone,
 } from '../src/customerValidation.js'
 
-test('duplicate customer names are warnings, not uniqueness blockers', async () => {
+test('duplicate customer names are blocked and the warning suggests distinct names', async () => {
   const customers = [{ id: 'one', name: 'Ramesh' }]
 
   assert.equal(hasDuplicateCustomerName(' RAMESH ', customers), true)
   assert.equal(hasDuplicateCustomerName('Ramesh', customers, 'one'), false)
+  assert.match(DUPLICATE_CUSTOMER_NAME_MESSAGE, /names must be unique/i)
+  assert.match(DUPLICATE_CUSTOMER_NAME_MESSAGE, /Ramesh Kumar/)
+  assert.match(DUPLICATE_CUSTOMER_NAME_MESSAGE, /Ramesh Milk Wala/)
+  assert.match(DUPLICATE_CUSTOMER_NAME_MESSAGE, /Ramesh Teacher/)
 
+  const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  assert.match(appSource, /if \(!isArchive && duplicateName\)/)
+  assert.match(appSource, /disabled=\{saving \|\| duplicateName\}/)
+  assert.doesNotMatch(appSource, /You can still add them|choose by customer ID in the customer picker/i)
+})
+
+test('database enforces unique customer names and refuses unresolved legacy duplicates', async () => {
   const migration = await readFile(
-    new URL('../supabase/migrations/20261212220000_customer_identity_workflow.sql', import.meta.url),
+    new URL('../supabase/migrations/20261216000000_unique_customer_names.sql', import.meta.url),
     'utf8',
   )
-  assert.match(migration, /drop index if exists public\.customers_user_name_key/)
-  assert.match(migration, /drop index if exists public\.customers_user_normalized_name_key/)
+  assert.match(migration, /group by user_id, lower\(btrim\(name\)\)[\s\S]*having count\(\*\) > 1/)
+  assert.match(migration, /Cannot enforce unique customer names/)
+  assert.match(migration, /create unique index if not exists customers_user_name_key/)
 })
 
 test('duplicate phone numbers are detected across supported Indian formats', () => {
