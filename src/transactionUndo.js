@@ -1,4 +1,4 @@
-export const UNDO_WINDOW_MS = 30_000
+export const UNDO_WINDOW_MS = 60_000
 
 export function createUndoDeadline(now = Date.now()) {
   return now + UNDO_WINDOW_MS

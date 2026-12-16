@@ -63,6 +63,8 @@ npm ci
 
 Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the new Supabase project (for example in an ignored `.env.local` file). Apply the clean-install migrations in `supabase/migrations` to a new project before deploying the app. The schema assigns each row to the authenticated user from its first insert; it does not migrate or assign legacy data. Older migrations are archived under `supabase/legacy-migrations` and must not be applied to the new project. The anon key is public client configuration; never put a Supabase service-role key in the browser or build arguments.
 
+Set `VITE_WHATSAPP_V2_NAVIGATION=true` to enable the customer inbox as the mobile launch screen and the inbox-led desktop layout. Leave it unset or set it to `false` to keep the existing navigation.
+
 In Supabase Authentication URL Configuration, allow the local app origin (`http://localhost:5173`) and the production Vercel origin. Configure email delivery and confirmation settings for account verification and password-reset links.
 
 ```sh

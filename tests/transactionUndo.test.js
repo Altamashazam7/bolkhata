@@ -7,10 +7,12 @@ import {
   UNDO_WINDOW_MS,
 } from '../src/transactionUndo.js'
 
-test('allows undo only inside the 30-second window', () => {
+test('allows undo only inside the 60-second window', () => {
   const now = 1_000_000
   const deadline = createUndoDeadline(now)
 
+  assert.equal(UNDO_WINDOW_MS, 60_000)
+  assert.ok(UNDO_WINDOW_MS >= 10_000)
   assert.equal(deadline, now + UNDO_WINDOW_MS)
   assert.equal(canUndoTransaction(deadline, now), true)
   assert.equal(canUndoTransaction(deadline, deadline - 1), true)
