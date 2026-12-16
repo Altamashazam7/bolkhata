@@ -30,6 +30,9 @@ test('mobile menu exposes customer search, archive, restore, history, and PDF ac
 })
 
 test('customer menu stays within the viewport at supported mobile widths', () => {
+  assert.match(styles, /\.mobile-drawer-overlay\s*\{[^}]*position:\s*fixed[^}]*z-index:\s*20[^}]*inset:\s*0/s)
+  assert.match(styles, /\.mobile-customer-menu\s*\{[^}]*position:\s*fixed[^}]*z-index:\s*21[^}]*height:\s*100svh[^}]*max-height:\s*100svh/s)
+
   for (const viewportWidth of [320, 360, 390, 412]) {
     const rightInset = viewportWidth <= 380 ? 10 : 15
     const menuWidth = Math.min(320, viewportWidth - 20)
@@ -38,6 +41,22 @@ test('customer menu stays within the viewport at supported mobile widths', () =>
     assert.ok(left >= 10, `menu clips at ${viewportWidth}px`)
     assert.ok(left + menuWidth <= viewportWidth - 10, `menu clips at ${viewportWidth}px`)
   }
+})
+
+test('mobile action menu keeps history, reminder, PDF, and search reachable', () => {
+  assert.match(appSource, /className="mobile-action-control"[\s\S]*?aria-label="Open actions"[\s\S]*?className="mobile-action-menu"/)
+  for (const label of ['History', 'Reminder', 'PDF', 'Search customers']) {
+    assert.ok(appSource.includes(label), `mobile action menu should include ${label}`)
+  }
+  assert.match(styles, /\.mobile-action-menu button,\s*\.mobile-action-menu a\s*\{[^}]*min-height:\s*48px[^}]*font-size:\s*16px/s)
+  assert.match(styles, /\.mobile-action-menu\s*\{[^}]*max-height:[^}]*overflow-y:\s*auto/s)
+})
+
+test('mobile customer and history inputs and actions meet touch-size requirements', () => {
+  assert.match(styles, /\.customer-field input,[\s\S]*?\.transaction-edit-fields select\s*\{[^}]*min-height:\s*44px[^}]*height:\s*44px[^}]*font-size:\s*16px/s)
+  assert.match(styles, /\.undo-expired-actions button\s*\{[^}]*min-height:\s*44px[^}]*font-size:\s*14px/s)
+  assert.match(styles, /\.transaction-history-actions button,[\s\S]*?\.transaction-edit-fields button\s*\{[^}]*min-height:\s*44px/s)
+  assert.match(styles, /\.customer-dialog\s*\{[^}]*max-height:\s*calc\(100svh - 32px\)[^}]*overflow-y:\s*auto/s)
 })
 
 test('mobile conversation controls preserve per-customer scroll and stay thumb reachable', () => {

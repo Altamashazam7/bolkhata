@@ -783,6 +783,7 @@ function App() {
   const [customerMenuId, setCustomerMenuId] = useState(null)
   const [customerSearch, setCustomerSearch] = useState('')
   const [mobileCustomerMenuOpen, setMobileCustomerMenuOpen] = useState(false)
+  const [mobileActionMenuOpen, setMobileActionMenuOpen] = useState(false)
   const [messages, setMessages] = useState(initialMessages)
   const [messagesLoading, setMessagesLoading] = useState(true)
   const [pdfExporter, setPdfExporter] = useState(null)
@@ -2249,6 +2250,70 @@ function App() {
           >
             <Icon name="search" size={20} />
           </UnavailableButton>
+          <div className="mobile-action-control">
+            <button
+              type="button"
+              className="icon-button mobile-action-toggle"
+              aria-label="Open actions"
+              aria-haspopup="menu"
+              aria-expanded={mobileActionMenuOpen}
+              aria-controls={mobileActionMenuOpen ? 'mobile-action-menu' : undefined}
+              onClick={() => setMobileActionMenuOpen((current) => !current)}
+            >
+              <Icon name="more" size={20} />
+            </button>
+            {mobileActionMenuOpen && (
+              <div className="mobile-action-menu" id="mobile-action-menu" role="menu" aria-label="Actions">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!activeCustomer || ledgerSyncing}
+                  onClick={() => {
+                    setMobileActionMenuOpen(false)
+                    if (activeCustomer) setTransactionHistoryCustomerId(activeCustomer.id)
+                  }}
+                >
+                  History
+                </button>
+                {reminderUrl ? (
+                  <a
+                    role="menuitem"
+                    href={reminderUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileActionMenuOpen(false)}
+                  >
+                    Reminder
+                  </a>
+                ) : (
+                  <button type="button" role="menuitem" disabled title="A phone number and outstanding balance are required">
+                    Reminder
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!activeCustomer || !pdfExporter || pdfExporting || ledgerSyncing}
+                  onClick={() => {
+                    setMobileActionMenuOpen(false)
+                    void downloadCurrentLedger()
+                  }}
+                >
+                  {pdfExporting ? 'Preparing PDF…' : 'PDF'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileActionMenuOpen(false)
+                    setMobileCustomerMenuOpen(true)
+                  }}
+                >
+                  Search customers
+                </button>
+              </div>
+            )}
+          </div>
           <div className="chat-date">TODAY</div>
         </header>
 
