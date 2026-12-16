@@ -4,6 +4,7 @@ import {
   INBOX_CACHE_VERSION,
   clearInboxCache,
   createInboxCacheSnapshot,
+  readBootInboxCache,
   readInboxCache,
   writeInboxCache,
 } from '../src/inboxCache.js'
@@ -66,6 +67,25 @@ test('cached inbox retains searchable customer metadata, balances, and activity 
   })
 })
 
+test('restores a single cached account at boot before authentication completes', () => {
+  const storage = createStorage()
+  const snapshot = createSnapshot('account-a')
+  writeInboxCache(snapshot, storage)
+  storage.removeItem('bolkhata:inbox:active-account')
+
+  assert.deepEqual(readBootInboxCache(storage), snapshot)
+  assert.equal(storage.getItem('bolkhata:inbox:active-account'), 'account-a')
+})
+
+test('does not guess between cached accounts when no active account is recorded', () => {
+  const storage = createStorage()
+  writeInboxCache(createSnapshot('account-a'), storage)
+  writeInboxCache(createSnapshot('account-b'), storage)
+  storage.removeItem('bolkhata:inbox:active-account')
+
+  assert.equal(readBootInboxCache(storage), null)
+})
+
 test('isolates cached inbox data by account and clears it on logout', () => {
   const storage = createStorage()
   const accountA = createSnapshot('account-a')
@@ -81,6 +101,9 @@ test('isolates cached inbox data by account and clears it on logout', () => {
   assert.equal(readInboxCache('account-a', storage), null)
   assert.equal(storage.getItem('bolkhata:inbox:v1:account-a'), null)
   assert.notEqual(readInboxCache('account-b', storage), null)
+  assert.deepEqual(readBootInboxCache(storage), accountB)
+  assert.equal(clearInboxCache('account-b', storage), true)
+  assert.equal(storage.getItem('bolkhata:inbox:active-account'), null)
 })
 
 test('invalidates an unsupported cache version', () => {

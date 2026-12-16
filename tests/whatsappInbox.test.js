@@ -160,10 +160,20 @@ test('inbox renders cache freshness and blocks accounting writes while offline',
   assert.match(appSource, /Offline · read-only/)
   assert.match(appSource, /Last updated:/)
   assert.match(appSource, /Cached · \$\{presentation\.label\}/)
-  assert.match(appSource, /function requireOnlineForWrite\(\)[\s\S]*?if \(isOnline && navigator\.onLine\) return true/)
+  assert.match(appSource, /function requireOnlineForWrite\(\)[\s\S]*?isOnline &&\s*navigator\.onLine &&\s*authenticatedUserId &&\s*!authLoading &&\s*!authLoadError/)
   assert.match(appSource, /async function confirmEntry\(id\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
   assert.match(appSource, /async function handleTransactionAction\(action, transaction, changes\) \{\s*if \(!requireOnlineForWrite\(\)\) return/)
   assert.match(appSource, /function sendMessage\(text\) \{\s*const draftKeyToClear = currentDraftKey\s*if \(!requireOnlineForWrite\(\)\) return/)
+})
+
+test('cached inbox renders during auth checks and auth failures stay read-only', () => {
+  assert.match(appSource, /const \[bootInbox\] = useState\(\(\) => readBootInboxCache\(\)\)/)
+  assert.match(appSource, /const \[customers, setCustomers\] = useState\(\(\) =>\s*bootInbox\?\.customers\.filter/)
+  assert.match(appSource, /const canShowCachedInboxBeforeAuth = hasCachedInbox &&\s*\(authLoading \|\| Boolean\(authLoadError\)\)/)
+  assert.match(appSource, /if \(authLoading && !canShowCachedInboxBeforeAuth\)/)
+  assert.match(appSource, /if \(authLoadError && !canShowCachedInboxBeforeAuth\)/)
+  assert.match(appSource, /Not connected · read-only/)
+  assert.match(appSource, /const offlineReadOnly = !isOnline \|\| !authenticatedUserId \|\| authLoading \|\|\s*Boolean\(authLoadError\)/)
 })
 
 test('customer selection opens its ledger and back returns to the mounted inbox', () => {

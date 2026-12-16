@@ -80,6 +80,7 @@ import { createAccountSyncChannel } from './accountSync.js'
 import {
   clearInboxCache,
   createInboxCacheSnapshot,
+  readBootInboxCache,
   readInboxCache,
   writeInboxCache,
 } from './inboxCache.js'
@@ -217,18 +218,20 @@ function getDisplayedBalanceLabel(presentation, stale) {
   return stale ? `Cached · ${presentation.label}` : presentation.label
 }
 
-function InboxConnectionStatus({ offline, syncing, lastUpdated, stale }) {
+function InboxConnectionStatus({ offline, notConnected, syncing, lastUpdated, stale }) {
+  const statusLabel = notConnected
+    ? 'Not connected · read-only'
+    : offline
+      ? 'Offline · read-only'
+      : syncing
+        ? 'Syncing…'
+        : stale
+          ? 'Cached data · not live'
+          : 'Synced'
+
   return (
     <div className={`inbox-sync-status ${offline ? 'inbox-sync-offline' : ''}`} role="status">
-      <span>
-        {offline
-          ? 'Offline · read-only'
-          : syncing
-            ? 'Syncing…'
-            : stale
-              ? 'Cached data · not live'
-              : 'Synced'}
-      </span>
+      <span>{statusLabel}</span>
       <span>
         Last updated: {lastUpdated
           ? new Date(lastUpdated).toLocaleString()
@@ -244,6 +247,7 @@ function InboxSummary({
   todayCollection,
   syncing,
   offline,
+  notConnected,
   lastUpdated,
   stale,
 }) {
@@ -265,6 +269,7 @@ function InboxSummary({
       </section>
       <InboxConnectionStatus
         offline={offline}
+        notConnected={notConnected}
         syncing={syncing}
         lastUpdated={lastUpdated}
         stale={stale}
@@ -1069,6 +1074,7 @@ function TransactionHistoryDialog({
 }
 
 function App() {
+  const [bootInbox] = useState(() => readBootInboxCache())
   const [authUser, setAuthUser] = useState(null)
   const authenticatedUserId = authUser?.id
   const [authLoading, setAuthLoading] = useState(true)
@@ -1078,25 +1084,31 @@ function App() {
   const [shopProfileUserId, setShopProfileUserId] = useState(null)
   const [shopProfileError, setShopProfileError] = useState('')
   const [shopProfileReload, setShopProfileReload] = useState(0)
-  const [dataOwnerUserId, setDataOwnerUserId] = useState(null)
+  const [dataOwnerUserId, setDataOwnerUserId] = useState(bootInbox?.userId ?? null)
   const [dataLoadError, setDataLoadError] = useState('')
   const [dataReload, setDataReload] = useState(0)
   const [ledgerSyncing, setLedgerSyncing] = useState(false)
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === 'undefined' || navigator.onLine,
   )
-  const [hasCachedInbox, setHasCachedInbox] = useState(false)
+  const [hasCachedInbox, setHasCachedInbox] = useState(Boolean(bootInbox))
   const [ledgerDataStale, setLedgerDataStale] = useState(true)
   const [activityDataStale, setActivityDataStale] = useState(true)
-  const [inboxUpdatedAt, setInboxUpdatedAt] = useState(null)
-  const [cachedActivity, setCachedActivity] = useState({})
-  const [cachedTodayCollection, setCachedTodayCollection] = useState(0)
-  const [ledger, setLedger] = useState({})
+  const [inboxUpdatedAt, setInboxUpdatedAt] = useState(bootInbox?.updatedAt ?? null)
+  const [cachedActivity, setCachedActivity] = useState(bootInbox?.activity ?? {})
+  const [cachedTodayCollection, setCachedTodayCollection] = useState(
+    bootInbox?.summary?.todayCollection ?? 0,
+  )
+  const [ledger, setLedger] = useState(bootInbox?.balances ?? {})
   const [transactions, setTransactions] = useState([])
-  const [customers, setCustomers] = useState([])
-  const [allCustomers, setAllCustomers] = useState([])
+  const [customers, setCustomers] = useState(() =>
+    bootInbox?.customers.filter((customer) => !customer.archived) ?? [],
+  )
+  const [allCustomers, setAllCustomers] = useState(bootInbox?.customers ?? [])
   const [customerDrafts, setCustomerDrafts] = useState({})
-  const [activeCustomerId, setActiveCustomerId] = useState(null)
+  const [activeCustomerId, setActiveCustomerId] = useState(() =>
+    bootInbox?.customers.find((customer) => !customer.archived)?.id ?? null,
+  )
   const [mobileInboxOpen, setMobileInboxOpen] = useState(whatsappV2NavigationEnabled)
   const [inboxFilter, setInboxFilter] = useState('All')
   const [listening, setListening] = useState(false)
@@ -1176,8 +1188,14 @@ function App() {
   }
 
   function requireOnlineForWrite() {
-    if (isOnline && navigator.onLine) return true
-    showNotice('You are offline. Reconnect before making changes.', 'warning')
+    if (
+      isOnline &&
+      navigator.onLine &&
+      authenticatedUserId &&
+      !authLoading &&
+      !authLoadError
+    ) return true
+    showNotice('You are offline or not connected. Reconnect before making changes.', 'warning')
     return false
   }
 
@@ -1367,6 +1385,7 @@ function App() {
         if (!active) return
         console.error('Failed to restore authentication session:', error)
         setAuthLoadError('Could not check your sign-in status. Please retry.')
+        setMessagesLoading(false)
         setAuthLoading(false)
       })
 
@@ -1416,6 +1435,9 @@ function App() {
   )
   const inboxDataStale = !isOnline || ledgerSyncing || messagesLoading ||
     ledgerDataStale || activityDataStale
+  const offlineReadOnly = !isOnline || !authenticatedUserId || authLoading ||
+    Boolean(authLoadError)
+  const notConnected = Boolean(authLoadError) || (authLoading && hasCachedInbox)
   const inboxTodayCollection = inboxDataStale && hasCachedInbox
     ? cachedTodayCollection
     : todaySummary.repaymentTotal
@@ -1729,7 +1751,9 @@ function App() {
       showNotice('Could not log out. Please try again.', 'error')
       return error
     }
-    if (authenticatedUserId) clearInboxCache(authenticatedUserId)
+    if (authenticatedUserId ?? dataOwnerUserId) {
+      clearInboxCache(authenticatedUserId ?? dataOwnerUserId)
+    }
     clearNotice()
     return null
   }
@@ -2694,8 +2718,12 @@ function App() {
     )
     : null
 
-  if (authLoading) return <LoadingScreen message="Checking your account…" />
-  if (authLoadError) {
+  const canShowCachedInboxBeforeAuth = hasCachedInbox &&
+    (authLoading || Boolean(authLoadError))
+  if (authLoading && !canShowCachedInboxBeforeAuth) {
+    return <LoadingScreen message="Checking your account…" />
+  }
+  if (authLoadError && !canShowCachedInboxBeforeAuth) {
     return (
       <AccountErrorScreen
         title="Account check failed"
@@ -2713,8 +2741,8 @@ function App() {
       />
     )
   }
-  if (!authUser) return <AuthScreen />
-  if (shopProfileUserId !== authUser.id && !hasCachedInbox) {
+  if (!authUser && !canShowCachedInboxBeforeAuth) return <AuthScreen />
+  if (authUser && shopProfileUserId !== authUser.id && !hasCachedInbox) {
     return <LoadingScreen message="Loading your shop profile…" />
   }
   if (shopProfileError && !hasCachedInbox) {
@@ -2744,7 +2772,7 @@ function App() {
       />
     )
   }
-  if (dataOwnerUserId !== authUser.id) {
+  if (authUser && dataOwnerUserId !== authUser.id) {
     return <LoadingScreen message="Loading your shop ledger…" />
   }
   if (dataLoadError) {
@@ -2778,7 +2806,8 @@ function App() {
               advances={collectionBreakdown.advanceTotal}
               todayCollection={inboxTodayCollection}
               syncing={ledgerSyncing || messagesLoading}
-              offline={!isOnline}
+              offline={offlineReadOnly}
+              notConnected={notConnected}
               lastUpdated={inboxUpdatedAt}
               stale={inboxDataStale}
             />
@@ -2787,7 +2816,8 @@ function App() {
         ) : (
           <>
             <InboxConnectionStatus
-              offline={!isOnline}
+              offline={offlineReadOnly}
+              notConnected={notConnected}
               syncing={ledgerSyncing || messagesLoading}
               lastUpdated={inboxUpdatedAt}
               stale={inboxDataStale}
@@ -2823,7 +2853,7 @@ function App() {
             className="add-contact"
             aria-label="Add customer"
             title="Add customer"
-            disabled={!isOnline || ledgerSyncing}
+            disabled={offlineReadOnly || ledgerSyncing}
             onClick={() => {
               setCustomerMenuId(null)
               setMobileCustomerMenuOpen(false)
@@ -2895,7 +2925,7 @@ function App() {
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={ledgerSyncing || !isOnline}
+                      disabled={ledgerSyncing || offlineReadOnly}
                       onClick={() => {
                         setCustomerMenuId(null)
                         setCustomerDialog({ mode: 'edit', customer })
@@ -2906,7 +2936,7 @@ function App() {
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={ledgerSyncing || !isOnline}
+                      disabled={ledgerSyncing || offlineReadOnly}
                       onClick={() => {
                         setCustomerMenuId(null)
                         setCustomerDialog({
@@ -2945,7 +2975,7 @@ function App() {
                   )}
                   <button
                     type="button"
-                    disabled={!isOnline}
+                    disabled={offlineReadOnly}
                     onClick={() => void handleRestoreCustomer(customer)}
                   >
                     Restore / Unarchive
@@ -2960,7 +2990,7 @@ function App() {
           <Avatar initials={shopProfile?.owner_name?.trim()?.charAt(0).toUpperCase() || 'A'} color="brand" />
           <span className="account-footer-copy">
             <strong>{shopProfile?.shop_name ?? 'Your shop'}</strong>
-            <small>{authUser.email}</small>
+            <small>{authUser?.email ?? (notConnected ? 'Not connected' : 'Offline account')}</small>
           </span>
           <button type="button" className="sidebar-logout" onClick={() => void handleLogout()}>
             Logout
@@ -2982,7 +3012,7 @@ function App() {
               className="add-contact"
               aria-label="Add customer"
               title="Add customer"
-              disabled={!isOnline || ledgerSyncing}
+              disabled={offlineReadOnly || ledgerSyncing}
               onClick={() => setCustomerDialog({ mode: 'create', customer: null })}
             >
               <Icon name="plus" size={18} />
@@ -2999,7 +3029,8 @@ function App() {
             advances={collectionBreakdown.advanceTotal}
             todayCollection={inboxTodayCollection}
             syncing={ledgerSyncing || messagesLoading}
-            offline={!isOnline}
+            offline={offlineReadOnly}
+            notConnected={notConnected}
             lastUpdated={inboxUpdatedAt}
             stale={inboxDataStale}
           />
@@ -3083,7 +3114,7 @@ function App() {
             className="reset-button"
             type="button"
             aria-label="Clear chat history"
-            disabled={!isOnline || ledgerSyncing}
+            disabled={offlineReadOnly || ledgerSyncing}
             onClick={clearConversationHistory}
           >
             <Icon name="reset" size={16} />
@@ -3107,7 +3138,7 @@ function App() {
               className="reset-button"
               type="button"
               aria-label="Transaction history"
-              disabled={ledgerSyncing || !isOnline}
+              disabled={ledgerSyncing || offlineReadOnly}
               onClick={() => setTransactionHistoryCustomerId(activeCustomer.id)}
             >
               <Icon name="book" size={16} />
@@ -3149,7 +3180,7 @@ function App() {
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!activeCustomer || ledgerSyncing || !isOnline}
+                  disabled={!activeCustomer || ledgerSyncing || offlineReadOnly}
                   onClick={() => {
                     setMobileActionMenuOpen(false)
                     if (activeCustomer) setTransactionHistoryCustomerId(activeCustomer.id)
@@ -3270,7 +3301,7 @@ function App() {
                           <span>{customer.name}</span>
                           <button
                             type="button"
-                            disabled={ledgerSyncing || !isOnline}
+                            disabled={ledgerSyncing || offlineReadOnly}
                             onClick={() => {
                               void handleRestoreCustomer(customer)
                             }}
@@ -3294,7 +3325,7 @@ function App() {
                   )}
                   <button
                     type="button"
-                    disabled={!isOnline || ledgerSyncing}
+                    disabled={offlineReadOnly || ledgerSyncing}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       setCustomerDialog({ mode: 'create', customer: null })
@@ -3304,7 +3335,7 @@ function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={!activeCustomer || ledgerSyncing || !isOnline}
+                    disabled={!activeCustomer || ledgerSyncing || offlineReadOnly}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       setCustomerDialog({ mode: 'edit', customer: activeCustomer })
@@ -3314,7 +3345,7 @@ function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={!activeCustomer || ledgerSyncing || !isOnline}
+                    disabled={!activeCustomer || ledgerSyncing || offlineReadOnly}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       setCustomerDialog({
@@ -3339,7 +3370,7 @@ function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={!isOnline || ledgerSyncing}
+                    disabled={offlineReadOnly || ledgerSyncing}
                     onClick={() => {
                       setMobileCustomerMenuOpen(false)
                       void clearConversationHistory()
@@ -3442,7 +3473,7 @@ function App() {
           onVoice={startVoiceInput}
           listening={listening}
           voiceAvailable={Boolean(SpeechRecognition)}
-          disabled={!activeCustomer || !isOnline}
+          disabled={!activeCustomer || offlineReadOnly}
         />
         <div className="bottom-caption">A little clarity for every udhaar.</div>
       </section>
@@ -3454,7 +3485,7 @@ function App() {
           onSave={saveCustomer}
           onArchive={archiveSelectedCustomer}
           ledgerSyncing={ledgerSyncing}
-          offline={!isOnline}
+          offline={offlineReadOnly}
           existingCustomers={allCustomers}
         />
       )}
@@ -3467,7 +3498,7 @@ function App() {
           ledgerBalance={ledger[transactionHistoryCustomer.id] ?? 0}
           onClose={() => setTransactionHistoryCustomerId(null)}
           onAction={handleTransactionAction}
-          offline={!isOnline}
+          offline={offlineReadOnly}
           stale={inboxDataStale}
         />
       )}
