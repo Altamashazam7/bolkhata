@@ -75,8 +75,10 @@ import {
 import { isPositiveAmount } from './amounts.js'
 import { createAccountSyncChannel } from './accountSync.js'
 import {
+  filterInboxCustomers,
   getCustomerLastActivity,
   getInboxBalancePresentation,
+  sortInboxCustomers,
 } from './inbox.js'
 import './App.css'
 
@@ -180,6 +182,25 @@ function InboxSummary({ totalToCollect, advances, todayCollection, syncing }) {
         </div>
       ))}
     </section>
+  )
+}
+
+function InboxFilters({ selectedFilter, onSelect }) {
+  const filters = ['All', 'Due', 'Advance', 'Settled']
+  return (
+    <div className="inbox-filters" role="group" aria-label="Filter customers by balance">
+      {filters.map((filter) => (
+        <button
+          key={filter}
+          type="button"
+          className={selectedFilter === filter ? 'inbox-filter-active' : ''}
+          aria-pressed={selectedFilter === filter}
+          onClick={() => onSelect(filter)}
+        >
+          {filter}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -802,6 +823,7 @@ function App() {
   const [draft, setDraft] = useState('')
   const [activeCustomerId, setActiveCustomerId] = useState(null)
   const [mobileInboxOpen, setMobileInboxOpen] = useState(whatsappV2NavigationEnabled)
+  const [inboxFilter, setInboxFilter] = useState('All')
   const [listening, setListening] = useState(false)
   const [notice, setNotice] = useState(null)
   const [customerDialog, setCustomerDialog] = useState(null)
@@ -967,9 +989,12 @@ function App() {
   const archivedCustomers = allCustomers.filter((customer) => customer.archived)
   const collectionBreakdown = getCollectionBreakdown(customers, archivedCustomers, ledger)
   const todaySummary = buildTodaySummary(transactions)
-  const visibleCustomers = filterCustomers(customers, customerSearch)
+  const searchedCustomers = filterCustomers(customers, customerSearch)
+  const visibleCustomers = whatsappV2NavigationEnabled
+    ? sortInboxCustomers(filterInboxCustomers(searchedCustomers, ledger, inboxFilter), ledger)
+    : searchedCustomers
   const visibleArchivedCustomers = filterCustomers(archivedCustomers, customerSearch)
-  const mobileVisibleCustomers = filterCustomers(customers, customerSearch)
+  const mobileVisibleCustomers = visibleCustomers
   const transactionHistoryCustomer = allCustomers.find(
     (customer) => customer.id === transactionHistoryCustomerId,
   )
@@ -2088,12 +2113,15 @@ function App() {
         </header>
 
         {whatsappV2NavigationEnabled ? (
-          <InboxSummary
-            totalToCollect={getOutstandingTotal(allCustomers, ledger)}
-            advances={collectionBreakdown.advanceTotal}
-            todayCollection={todaySummary.repaymentTotal}
-            syncing={ledgerSyncing}
-          />
+          <>
+            <InboxSummary
+              totalToCollect={getOutstandingTotal(allCustomers, ledger)}
+              advances={collectionBreakdown.advanceTotal}
+              todayCollection={todaySummary.repaymentTotal}
+              syncing={ledgerSyncing}
+            />
+            <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
+          </>
         ) : (
           <section className="ledger-overview">
             <div className="overview-copy">
@@ -2289,6 +2317,7 @@ function App() {
             todayCollection={todaySummary.repaymentTotal}
             syncing={ledgerSyncing}
           />
+          <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
           <nav className="mobile-inbox-list" aria-label="Customers">
             {mobileVisibleCustomers.map((customer) => {
               const presentation = getCustomerPresentation(customer.name)
@@ -2308,7 +2337,7 @@ function App() {
                   <Avatar initials={presentation.initials} color={presentation.color} />
                   <span className="mobile-inbox-copy">
                     <span className="mobile-inbox-name">{customer.name}</span>
-                    <strong className={`balance-${balancePresentation.tone}`}>
+                    <strong className={`balance-badge balance-${balancePresentation.tone}`}>
                       {ledgerSyncing ? 'Updating…' : balancePresentation.label}
                     </strong>
                     <span className="mobile-inbox-activity">

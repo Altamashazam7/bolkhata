@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
+  filterInboxCustomers,
   getCustomerLastActivity,
+  getInboxBalanceState,
   getInboxBalancePresentation,
+  sortInboxCustomers,
 } from '../src/inbox.js'
 
 const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
@@ -46,6 +49,41 @@ test('inbox balance states distinguish due, advance, and settled customers', () 
     label: '₹0 Settled',
     tone: 'settled',
   })
+  assert.equal(getInboxBalanceState(1350), 'Due')
+  assert.equal(getInboxBalanceState(-450), 'Advance')
+  assert.equal(getInboxBalanceState(0), 'Settled')
+})
+
+test('inbox sorts highest due first, followed by advances and settled customers', () => {
+  const customers = [
+    { id: 'settled' },
+    { id: 'advance' },
+    { id: 'small-due' },
+    { id: 'large-due' },
+    { id: 'second-advance' },
+  ]
+  const balances = {
+    settled: 0,
+    advance: -500,
+    'small-due': 250,
+    'large-due': 1200,
+    'second-advance': -100,
+  }
+
+  assert.deepEqual(
+    sortInboxCustomers(customers, balances).map((customer) => customer.id),
+    ['large-due', 'small-due', 'advance', 'second-advance', 'settled'],
+  )
+})
+
+test('inbox filters due, advance, and settled customers without changing All', () => {
+  const customers = [{ id: 'due' }, { id: 'advance' }, { id: 'settled' }]
+  const balances = { due: 25, advance: -5, settled: 0 }
+
+  assert.deepEqual(filterInboxCustomers(customers, balances, 'Due'), [{ id: 'due' }])
+  assert.deepEqual(filterInboxCustomers(customers, balances, 'Advance'), [{ id: 'advance' }])
+  assert.deepEqual(filterInboxCustomers(customers, balances, 'Settled'), [{ id: 'settled' }])
+  assert.deepEqual(filterInboxCustomers(customers, balances, 'All'), customers)
 })
 
 test('feature-flagged inbox rows show customer, balance, activity, and activity time', () => {
@@ -55,6 +93,8 @@ test('feature-flagged inbox rows show customer, balance, activity, and activity 
   assert.match(appSource, /getBalancePresentation\(ledger\[customer\.id\] \?\? 0\)/)
   assert.match(appSource, /className="mobile-inbox-activity"[\s\S]*?lastActivity\.text/)
   assert.match(appSource, /className="mobile-inbox-time">\{lastActivity\.time\}/)
+  assert.match(appSource, /className=\{`balance-badge balance-\$\{balancePresentation\.tone\}`\}/)
+  assert.match(appSource, /sortInboxCustomers\(filterInboxCustomers\(searchedCustomers, ledger, inboxFilter\), ledger\)/)
   assert.match(appSource, /getInboxBalancePresentation\(ledger\[customer\.id\] \?\? 0\)/)
 })
 
@@ -65,6 +105,11 @@ test('inbox summary shows total due, advances, and today’s collection on deskt
   assert.match(appSource, /aria-label="Inbox summary"/)
   assert.match(appSource, /className="mobile-inbox"[\s\S]*?<InboxSummary/)
   assert.match(styles, /\.inbox-summary\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s)
+  assert.match(styles, /\.inbox-summary\s*\{[^}]*background:\s*#165b3d/s)
+  assert.match(styles, /\.inbox-summary strong\s*\{[^}]*color:\s*#fff/s)
+  assert.match(appSource, /function InboxFilters\(\{ selectedFilter, onSelect \}\)/)
+  assert.match(appSource, /aria-pressed=\{selectedFilter === filter\}/)
+  assert.match(appSource, /<InboxFilters selectedFilter=\{inboxFilter\}/)
 })
 
 test('customer selection opens its ledger and back returns to the mounted inbox', () => {
