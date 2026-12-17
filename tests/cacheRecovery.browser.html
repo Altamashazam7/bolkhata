@@ -197,9 +197,15 @@
                 const customerDraftStorageKey = '${draftKey}'
                 const authStorageKey = '${supabase.auth.storageKey}'
                 window.__fixtureWriteCount = 0
+                const nativeOnlineGetter = Object.getOwnPropertyDescriptor(
+                  Navigator.prototype,
+                  'onLine',
+                )?.get
                 Object.defineProperty(navigator, 'onLine', {
                   configurable: true,
-                  get: () => localStorage.getItem('${onlineKey}') !== 'false',
+                  get: () =>
+                    (nativeOnlineGetter ? nativeOnlineGetter.call(navigator) : true) &&
+                    localStorage.getItem('${onlineKey}') !== 'false',
                 })
                 window.__setFixtureOnline = (online) => {
                   window.dispatchEvent(new Event(online ? 'online' : 'offline'))
@@ -309,6 +315,12 @@
           'complete online sync should render account A',
         )
         assertPopulatedAccountA('initial online load')
+        if (new URLSearchParams(location.search).has('hold-after-initial-load')) {
+          window.__fixtureReady = true
+          await new Promise((resolve) => {
+            window.__resumeFixture = resolve
+          })
+        }
         const search = frame.contentDocument.querySelector('[aria-label="Search customers and messages"]')
         setInputValue(search, 'Ramesh Sharma')
         await waitFor(
