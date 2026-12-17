@@ -784,20 +784,18 @@ function Composer({
           <Icon name="send" size={19} />
         </button>
       )}
-      <button
-        className={`mic-button ${listening ? 'mic-listening' : ''}`}
-        type="button"
-        disabled={disabled}
-        aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-        title={offline
-          ? OFFLINE_WRITE_TOOLTIP
-          : voiceAvailable
-            ? 'Speak your message'
-            : 'Voice input is not supported in this browser'}
-        onClick={onVoice}
-      >
-        <Icon name="mic" size={20} />
-      </button>
+      {voiceAvailable && (
+        <button
+          className={`mic-button ${listening ? 'mic-listening' : ''}`}
+          type="button"
+          disabled={disabled}
+          aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+          title={offline ? OFFLINE_WRITE_TOOLTIP : 'Speak your message'}
+          onClick={onVoice}
+        >
+          <Icon name="mic" size={20} />
+        </button>
+      )}
     </form>
   )
 }
@@ -1261,6 +1259,7 @@ function App() {
   const [undoNow, setUndoNow] = useState(() => Date.now())
   const messagesContainerRef = useRef(null)
   const mobileSearchInputRef = useRef(null)
+  const sidebarSearchInputRef = useRef(null)
   const messageSearchRequestIdRef = useRef(0)
   const searchHighlightRequestRef = useRef(0)
   const customerScrollPositionsRef = useRef(new Map())
@@ -3082,7 +3081,11 @@ function App() {
         />
         <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
 
-        <UnifiedSearchInput query={customerSearch} onChange={setCustomerSearch} />
+        <UnifiedSearchInput
+          query={customerSearch}
+          onChange={setCustomerSearch}
+          inputRef={sidebarSearchInputRef}
+        />
 
         <div className="contact-heading">
           <span>CUSTOMER INBOX</span>
@@ -3255,12 +3258,6 @@ function App() {
               <Icon name="plus" size={18} />
             </button>
           </header>
-          <UnifiedSearchInput
-            query={customerSearch}
-            onChange={setCustomerSearch}
-            inputRef={mobileSearchInputRef}
-            mobile
-          />
           <InboxSummary
             totalToCollect={getOutstandingTotal(allCustomers, ledger)}
             advances={collectionBreakdown.advanceTotal}
@@ -3270,6 +3267,12 @@ function App() {
             notConnected={notConnected}
             lastUpdated={inboxUpdatedAt}
             stale={inboxDataStale}
+          />
+          <UnifiedSearchInput
+            query={customerSearch}
+            onChange={setCustomerSearch}
+            inputRef={mobileSearchInputRef}
+            mobile
           />
           <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
           <nav className="mobile-inbox-list" aria-label="Customers">
@@ -3339,9 +3342,8 @@ function App() {
             aria-label="Back to Customer Inbox"
             onClick={navigateBackToCustomerInbox}
           >
-            ‹ Inbox
+            ←
           </button>
-          <div className="mobile-brand"><div className="brand-mark"><Icon name="book" size={18} /></div>bol<span>khata</span></div>
           <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
             <strong>
@@ -3418,19 +3420,34 @@ function App() {
               <Icon name="more" size={20} />
             </button>
             {mobileActionMenuOpen && (
-              <div className="mobile-action-menu" id="mobile-action-menu" role="menu" aria-label="Actions">
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!activeCustomer || ledgerSyncing}
-                  onClick={() => {
-                    setMobileActionMenuOpen(false)
-                    if (activeCustomer) setTransactionHistoryCustomerId(activeCustomer.id)
-                  }}
-                >
-                  History
-                </button>
-                {reminderUrl ? (
+              <div className="mobile-action-menu" id="mobile-action-menu" role="menu" aria-label="Customer actions">
+                {activeCustomer && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={ledgerSyncing}
+                    onClick={() => {
+                      setMobileActionMenuOpen(false)
+                      setTransactionHistoryCustomerId(activeCustomer.id)
+                    }}
+                  >
+                    Transaction History
+                  </button>
+                )}
+                {activeCustomer && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!pdfExporter || pdfExporting || ledgerSyncing}
+                    onClick={() => {
+                      setMobileActionMenuOpen(false)
+                      void downloadCurrentLedger()
+                    }}
+                  >
+                    {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
+                  </button>
+                )}
+                {reminderUrl && (
                   <a
                     role="menuitem"
                     href={reminderUrl}
@@ -3438,34 +3455,37 @@ function App() {
                     rel="noopener noreferrer"
                     onClick={() => setMobileActionMenuOpen(false)}
                   >
-                    Reminder
+                    Send Reminder
                   </a>
-                ) : (
-                  <button type="button" role="menuitem" disabled title="A phone number and outstanding balance are required">
-                    Reminder
+                )}
+                {activeCustomer && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={offlineReadOnly || ledgerSyncing}
+                    title={offlineReadOnly ? OFFLINE_WRITE_TOOLTIP : undefined}
+                    onClick={() => {
+                      setMobileActionMenuOpen(false)
+                      clearConversationHistory()
+                    }}
+                  >
+                    Clear Chat History
                   </button>
                 )}
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!activeCustomer || !pdfExporter || pdfExporting || ledgerSyncing}
                   onClick={() => {
                     setMobileActionMenuOpen(false)
-                    void downloadCurrentLedger()
+                    if (window.matchMedia('(max-width: 720px)').matches) {
+                      navigateBackToCustomerInbox()
+                      window.requestAnimationFrame(() => mobileSearchInputRef.current?.focus())
+                    } else {
+                      sidebarSearchInputRef.current?.focus()
+                    }
                   }}
                 >
-                  {pdfExporting ? 'Preparing PDF…' : 'PDF'}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileActionMenuOpen(false)
-                    navigateBackToCustomerInbox()
-                    window.requestAnimationFrame(() => mobileSearchInputRef.current?.focus())
-                  }}
-                >
-                  Search customers
+                  Customer Search
                 </button>
               </div>
             )}

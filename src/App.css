@@ -1226,7 +1226,6 @@
   height: 40px;
 }
 
-.mobile-brand,
 .mobile-action-control {
   display: none;
 }
@@ -2195,6 +2194,47 @@
   text-align: center;
 }
 
+@media (min-width: 721px) and (max-width: 1120px) {
+  body {
+    padding: 16px;
+  }
+
+  #root {
+    height: calc(100vh - 32px);
+    height: calc(100dvh - 32px);
+  }
+
+  .app-shell {
+    width: 100%;
+    height: min(790px, calc(100dvh - 32px));
+    grid-template-columns: minmax(240px, 30%) minmax(0, 1fr);
+  }
+
+  .chat-header {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .chat-header > .reset-button,
+  .chat-header > .reminder-button,
+  .chat-header > .chat-search-control,
+  .chat-header > .chat-date {
+    display: none;
+  }
+
+  .mobile-action-control {
+    display: block;
+  }
+
+  .chat-header > .avatar {
+    margin-left: 0;
+  }
+
+  .chat-contact strong {
+    font-size: clamp(12px, 1.4vw, 14px);
+  }
+}
+
 @media (max-width: 720px) {
   button {
     min-height: 44px;
@@ -2245,11 +2285,11 @@
 
   .mobile-inbox-header {
     display: flex;
-    min-height: 66px;
+    min-height: calc(66px + env(safe-area-inset-top));
     flex: 0 0 auto;
     align-items: center;
     gap: 11px;
-    padding: 0 16px;
+    padding: env(safe-area-inset-top) 16px 0;
     border-bottom: 1px solid #edf0ed;
   }
 
@@ -2305,11 +2345,14 @@
 
   .inbox-summary {
     gap: 6px;
-    padding: 12px 9px;
+    margin-top: 8px;
+    margin-bottom: 6px;
+    padding: 8px 9px;
   }
 
   .inbox-summary span {
     font-size: 11px;
+    min-height: 18px;
   }
 
   .inbox-summary strong {
@@ -2408,22 +2451,20 @@
   }
 
   .mobile-inbox-back {
-    display: block;
-    width: auto;
+    display: grid;
+    width: 44px;
     min-width: 44px;
     height: 44px;
     min-height: 44px;
-    padding: 0 5px 0 0;
+    flex: 0 0 44px;
+    place-items: center;
+    padding: 0;
     color: #17613c;
     background: transparent;
     border: 0;
-    font-size: 13px;
-    font-weight: 650;
-    white-space: nowrap;
-  }
-
-  .whatsapp-v2-navigation .mobile-brand {
-    display: none;
+    border-radius: 10px;
+    font-size: 24px;
+    line-height: 1;
   }
 
   .sidebar {
@@ -2431,9 +2472,9 @@
   }
 
   .chat-header {
-    min-height: 66px;
+    min-height: calc(66px + env(safe-area-inset-top));
     gap: 10px;
-    padding: 0 15px;
+    padding: env(safe-area-inset-top) 15px 0;
   }
 
   .chat-header > .reset-button,
@@ -2450,27 +2491,11 @@
     display: grid;
   }
 
-  .mobile-brand {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    margin-right: 2px;
-    color: #25392c;
-    font-size: 14px;
-    font-weight: 750;
-    letter-spacing: -0.5px;
-  }
-
-  .mobile-brand .brand-mark {
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
-  }
-
   .chat-header > .avatar {
     width: 38px;
     height: 38px;
-    margin-left: auto;
+    margin-left: 0;
+    flex: 0 0 38px;
   }
 
   .chat-contact {
@@ -2519,8 +2544,8 @@
     top: calc(66px + env(safe-area-inset-top));
     right: 12px;
     width: min(240px, calc(100vw - 24px));
-    max-height: calc(100svh - 86px - env(safe-area-inset-top));
-    max-height: calc(100dvh - 86px - env(safe-area-inset-top));
+    max-height: calc(100svh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
 
   .chat-panel {
@@ -2548,9 +2573,7 @@
   }
 
   .attach-button {
-    width: 48px;
-    height: 48px;
-    flex: 0 0 48px;
+    display: none;
   }
 
   .mic-button,
@@ -2683,11 +2706,6 @@
 }
 
 @media (max-width: 380px) {
-  .mobile-brand {
-    gap: 5px;
-    font-size: 12px;
-  }
-
   .chat-header {
     gap: 8px;
     padding: 0 10px;
@@ -2696,6 +2714,7 @@
   .chat-header > .avatar {
     width: 34px;
     height: 34px;
+    flex-basis: 34px;
   }
 
   .chat-contact strong {

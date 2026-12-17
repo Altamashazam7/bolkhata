@@ -49,7 +49,7 @@ test('mobile customer drawer has no floating launcher near the composer or keybo
   assert.equal(appSource.includes('mobile-menu"'), false)
   assert.doesNotMatch(styles, /mobile-customer-control/)
   assert.match(appSource, /<header className="chat-header">[\s\S]*?className="mobile-action-control"[\s\S]*?<\/header>/)
-  assert.match(styles, /@media \(max-width: 720px\)[\s\S]*?\.chat-header\s*\{[^}]*min-height:\s*66px/s)
+  assert.match(styles, /@media \(max-width: 720px\)[\s\S]*?\.chat-header\s*\{[^}]*min-height:\s*calc\(66px \+ env\(safe-area-inset-top\)\)/s)
   assert.match(styles, /\.mobile-action-toggle\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s)
   assert.match(styles, /@media \(max-width: 720px\)[\s\S]*?\.composer\s*\{[^}]*min-height:\s*64px/s)
 
