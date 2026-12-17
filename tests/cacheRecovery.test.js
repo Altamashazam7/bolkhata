@@ -4,6 +4,10 @@ import test from 'node:test'
 
 test('auth recovery preserves cached data and withholds it until identity is verified', async () => {
   const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  const accountScreens = await readFile(
+    new URL('../src/components/AccountScreens.jsx', import.meta.url),
+    'utf8',
+  )
   const authHandlerStart = appSource.indexOf('const applyAuthUser = (user) =>')
   const authHandlerEnd = appSource.indexOf('\n    const subscription =', authHandlerStart)
   const authHandler = appSource.slice(authHandlerStart, authHandlerEnd)
@@ -17,7 +21,9 @@ test('auth recovery preserves cached data and withholds it until identity is ver
   assert.doesNotMatch(authHandler, /clearInboxCache/)
   assert.match(authHandler, /setSearchHighlight\(null\)/)
   assert.doesNotMatch(appSource, /setSearchTargetMessageId/)
-  assert.match(appSource, /if \(authLoading\) return <LoadingScreen message="Checking your account…"/)
+  assert.match(appSource, /if \(authLoading\) return <LoadingScreen message="Verifying your account…"/)
+  assert.match(accountScreens, /className="account-card account-loading" role="status" aria-live="polite"/)
+  assert.match(accountScreens, /Your shop information stays private while we get things ready\./)
   assert.match(appSource, /if \(authLoadError\) \{/)
   assert.match(appSource, /if \(!authUser\) return <AuthScreen \/>/)
   assert.match(authEffect, /getAuthSession\(\)[\s\S]*applyAuthUser\(user\)/)

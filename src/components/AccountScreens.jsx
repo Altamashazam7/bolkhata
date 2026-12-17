@@ -30,9 +30,18 @@ function BrandMark() {
 export function LoadingScreen({ message = 'Loading your khata…' }) {
   return (
     <main className="account-page">
-      <section className="account-card account-loading" aria-live="polite">
-        <BrandMark />
-        <p>{message}</p>
+      <section className="account-card account-loading" role="status" aria-live="polite">
+        <div className="account-loading-brand">
+          <BrandMark />
+          <span>bol<span>khata</span></span>
+        </div>
+        <div className="account-loading-status">
+          <span className="account-loading-spinner" aria-hidden="true" />
+          <div className="account-loading-copy">
+            <strong>{message}</strong>
+            <p>Your shop information stays private while we get things ready.</p>
+          </div>
+        </div>
       </section>
     </main>
   )

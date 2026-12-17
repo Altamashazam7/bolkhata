@@ -2858,7 +2858,7 @@ function App() {
     )
     : null
 
-  if (authLoading) return <LoadingScreen message="Checking your account…" />
+  if (authLoading) return <LoadingScreen message="Verifying your account…" />
   if (authLoadError) {
     return (
       <AccountErrorScreen

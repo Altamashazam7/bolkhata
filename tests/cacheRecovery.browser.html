@@ -20,7 +20,7 @@
       ].map((customer, index) => ({
         ...customer,
         display_name: customer.name,
-        phone: '',
+        phone: customer.id === 'browser-ramesh' ? '9876543210' : '',
         normalized_name: customer.name.toLowerCase(),
         created_at: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
       }))
@@ -196,6 +196,7 @@
                 const fixtureTransactions = ${JSON.stringify(transactionRows)}
                 const customerDraftStorageKey = '${draftKey}'
                 const authStorageKey = '${supabase.auth.storageKey}'
+                window.__fixtureWriteCount = 0
                 Object.defineProperty(navigator, 'onLine', {
                   configurable: true,
                   get: () => localStorage.getItem('${onlineKey}') !== 'false',
@@ -222,6 +223,9 @@
                         headers: { 'Content-Type': 'application/json' },
                       })
                     }
+                    if (mode === 'auth-delay') {
+                      await new Promise((resolve) => setTimeout(resolve, 500))
+                    }
                     const storedSession = JSON.parse(localStorage.getItem(authStorageKey) || 'null')
                     return new Response(JSON.stringify(storedSession?.user ?? null), {
                       status: storedSession?.user ? 200 : 401,
@@ -238,6 +242,9 @@
                     return new Response(null, { status: 204 })
                   }
                   if (!url.pathname.includes('/rest/v1/')) return nativeFetch(input, init)
+                  const method = (init.method || (typeof input === 'string' ? 'GET' : input.method || 'GET'))
+                    .toUpperCase()
+                  if (method !== 'GET') window.__fixtureWriteCount += 1
                   if (mode === 'network-failure') {
                     return new Response(JSON.stringify({ message: 'Fixture network failure' }), {
                       status: 503,
@@ -331,10 +338,37 @@
           'offline reload should restore the cached customers',
         )
         assertPopulatedAccountA('offline reload')
+        const offlineWriteCount = frame.contentWindow.__fixtureWriteCount
+        const offlineAddCustomer = frame.contentDocument.querySelector('[aria-label="Add customer"]')
+        const offlineSendMessage = frame.contentDocument.querySelector('[aria-label="Send message"]')
+        const offlineClearHistory = frame.contentDocument.querySelector('[aria-label="Clear chat history"]')
+        offlineAddCustomer.click()
+        offlineSendMessage.click()
+        offlineClearHistory.click()
         assert(
-          frame.contentDocument.querySelector('[aria-label="Add customer"]')?.disabled &&
-            frame.contentDocument.querySelector('[aria-label="Send message"]')?.disabled,
-          'offline writes remain blocked',
+          offlineAddCustomer.disabled && offlineSendMessage.disabled &&
+            offlineClearHistory.disabled &&
+            !frame.contentDocument.querySelector('.customer-dialog'),
+          'offline customer, message, and history write controls remain blocked',
+        )
+        const offlineSearch = frame.contentDocument.querySelector('.mobile-inbox-search input')
+        setInputValue(offlineSearch, 'Mohan')
+        await waitFor(
+          () => getVisibleCustomers().length === 1,
+          'offline search should find cached customers',
+        )
+        assert(
+          getVisibleCustomers()[0]?.textContent.includes('Mohan Lal'),
+          'offline search returns the cached customer',
+        )
+        setInputValue(offlineSearch, '')
+        await waitFor(
+          () => frame.contentDocument.querySelectorAll('.mobile-inbox-row').length === 3,
+          'offline search clear should restore cached customer navigation',
+        )
+        assert(
+          frame.contentWindow.__fixtureWriteCount === offlineWriteCount,
+          'offline controls issue no customer or ledger write requests',
         )
         assert(
           frame.contentDocument.querySelector('[aria-label="Message"]')?.value === '850 udhar draft',
@@ -425,6 +459,118 @@
           'account A should recover after temporary auth failure',
         )
         assertPopulatedAccountA('authentication recovery')
+
+        setMode('auth-delay')
+        frame.contentWindow.location.reload()
+        await waitFor(
+          () => frame.contentDocument.querySelector('.account-loading'),
+          'delayed identity verification should show the safe loading screen',
+        )
+        assert(
+          getFrameText().includes('Verifying your account…') &&
+            getFrameText().includes('Your shop information stays private') &&
+            !['Ramesh Sharma', 'Ramiz', 'Mohan Lal'].some((name) => getFrameText().includes(name)),
+          'pre-auth loading is polished and withholds cached customer data',
+        )
+        await waitFor(
+          () => getFrameText().includes('Synced') && getVisibleCustomers().length === 3,
+          'cached account data should appear after identity verification',
+        )
+        assertPopulatedAccountA('delayed authentication recovery')
+
+        setMode('complete')
+        for (const width of [360, 390, 412]) {
+          frame.style.width = `${width}px`
+          frame.style.height = '820px'
+          await waitFor(
+            () => frame.contentWindow.innerWidth === width,
+            `${width}px viewport should be applied`,
+          )
+          const doc = frame.contentDocument
+          const filters = [...doc.querySelectorAll('.mobile-inbox .inbox-filters button')]
+          const rows = [...doc.querySelectorAll('.mobile-inbox-row')]
+          assert(
+            doc.documentElement.scrollWidth <= width &&
+              doc.querySelector('.mobile-inbox').getClientRects().length > 0,
+            `${width}px inbox fits without horizontal overflow`,
+          )
+          assert(
+            filters.length === 4 && filters.every((button) => button.getBoundingClientRect().height >= 44) &&
+              doc.querySelector('.mobile-inbox-search input').getBoundingClientRect().height >= 44,
+            `${width}px filters and search meet touch and input sizing`,
+          )
+          assert(
+            rows.length === 3 &&
+              rows.some((row) => row.textContent.includes('Ramesh Sharma') && row.textContent.includes('₹850')) &&
+              rows.every((row) => row.getBoundingClientRect().height >= 44),
+            `${width}px customer navigation and balance badges remain visible`,
+          )
+          const searchInput = doc.querySelector('.mobile-inbox-search input')
+          setInputValue(searchInput, 'Ramesh')
+          await waitFor(
+            () => getVisibleCustomers().length === 1,
+            `${width}px search should find Ramesh`,
+          )
+          assert(
+            getVisibleCustomers()[0].textContent.includes('Ramesh Sharma'),
+            `${width}px search result is readable`,
+          )
+          setInputValue(searchInput, '')
+          const advanceFilter = [...doc.querySelectorAll('.mobile-inbox .inbox-filters button')]
+            .find((button) => button.textContent.trim() === 'Advance')
+          advanceFilter.click()
+          await waitFor(() => doc.querySelectorAll('.mobile-inbox-row').length === 0, `${width}px balance filter`)
+          const allFilter = [...doc.querySelectorAll('.mobile-inbox .inbox-filters button')]
+            .find((button) => button.textContent.trim() === 'All')
+          allFilter.click()
+          await waitFor(() => doc.querySelectorAll('.mobile-inbox-row').length === 3, `${width}px filter reset`)
+          const rameshRow = [...doc.querySelectorAll('.mobile-inbox-row')]
+            .find((row) => row.textContent.includes('Ramesh Sharma'))
+          rameshRow.click()
+          await waitFor(
+            () => doc.querySelector('.mobile-inbox').getClientRects().length === 0 &&
+              doc.querySelector('.chat-panel').getClientRects().length > 0,
+            `${width}px customer navigation should open the chat`,
+          )
+          const balanceBadge = doc.querySelector('.chat-contact > span')
+          const composerInput = doc.querySelector('[aria-label="Message"]')
+          const sendButton = doc.querySelector('[aria-label="Send message"]')
+          assert(
+            balanceBadge.textContent.includes('₹850') &&
+              Number.parseFloat(doc.defaultView.getComputedStyle(balanceBadge).fontSize) >= 12 &&
+              composerInput.getClientRects().length > 0 &&
+              sendButton.getBoundingClientRect().height >= 44,
+            `${width}px chat balance, readable status, and composer are visible`,
+          )
+          composerInput.focus()
+          frame.style.height = '520px'
+          await waitFor(() => frame.contentWindow.innerHeight === 520, `${width}px keyboard viewport`)
+          const composerBounds = doc.querySelector('.composer').getBoundingClientRect()
+          const sendBounds = sendButton.getBoundingClientRect()
+          assert(
+            composerBounds.bottom <= frame.contentWindow.innerHeight &&
+              sendBounds.bottom <= frame.contentWindow.innerHeight,
+            `${width}px composer remains visible in a reduced keyboard viewport`,
+          )
+          frame.style.height = '820px'
+          await waitFor(() => frame.contentWindow.innerHeight === 820, `${width}px viewport restore`)
+          const backToInbox = doc.querySelector('[aria-label="Back to customer inbox"]')
+          backToInbox.click()
+          await waitFor(
+            () => doc.querySelector('.mobile-inbox').getClientRects().length > 0,
+            `${width}px customer navigation should return to inbox`,
+          )
+        }
+
+        frame.style.width = '1280px'
+        frame.style.height = '900px'
+        await waitFor(() => frame.contentWindow.innerWidth === 1280, 'desktop viewport should be restored')
+        const reminder = frame.contentDocument.querySelector('.reminder-button')
+        assert(
+          reminder?.getBoundingClientRect().height >= 44 &&
+            Number.parseFloat(frame.contentWindow.getComputedStyle(reminder).fontSize) >= 12,
+          `reminder action has a comfortable target and readable text (${reminder?.getBoundingClientRect().height ?? 'missing'}px, ${reminder ? frame.contentWindow.getComputedStyle(reminder).fontSize : 'missing'})`,
+        )
 
         setMode('logout-failure')
         assert(clickLogout(), 'logout control is present for the signed-in account')

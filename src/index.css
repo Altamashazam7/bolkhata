@@ -57,9 +57,11 @@ input:focus-visible {
   body {
     display: block;
     padding: 0;
+    min-height: 100dvh;
   }
 
   #root {
     min-height: 100svh;
+    min-height: 100dvh;
   }
 }

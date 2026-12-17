@@ -32,7 +32,7 @@ test('mobile menu exposes customer search, archive, restore, history, and PDF ac
 
 test('customer menu stays within the viewport at supported mobile widths', () => {
   assert.match(styles, /\.mobile-drawer-overlay\s*\{[^}]*position:\s*fixed[^}]*z-index:\s*20[^}]*inset:\s*0/s)
-  assert.match(styles, /\.mobile-customer-menu\s*\{[^}]*position:\s*fixed[^}]*z-index:\s*21[^}]*height:\s*100svh[^}]*max-height:\s*100svh/s)
+  assert.match(styles, /\.mobile-customer-menu\s*\{[^}]*position:\s*fixed[^}]*z-index:\s*21[^}]*height:\s*100svh;[^}]*height:\s*100dvh;[^}]*max-height:\s*100svh;[^}]*max-height:\s*100dvh/s)
 
   for (const viewportWidth of [320, 360, 390, 412]) {
     const rightInset = viewportWidth <= 380 ? 10 : 15
@@ -85,6 +85,15 @@ test('mobile customer and history inputs and actions meet touch-size requirement
   assert.match(styles, /\.customer-dialog\s*\{[^}]*max-height:\s*calc\(100svh - 32px\)[^}]*overflow-y:\s*auto/s)
 })
 
+test('mobile viewport and reminder controls stay usable with readable text', () => {
+  assert.match(styles, /@media \(max-width: 720px\)[\s\S]*?#root\s*\{[^}]*height:\s*100svh;[^}]*height:\s*100dvh/s)
+  assert.match(styles, /\.inbox-filters button\s*\{[^}]*min-height:\s*44px/s)
+  assert.match(styles, /\.chat-contact > span\s*\{[^}]*font-size:\s*12px/s)
+  assert.match(styles, /\.chat-header-balance\s*\{[^}]*min-height:\s*28px[^}]*font-size:\s*12px/s)
+  assert.match(styles, /\.reminder-button\s*\{[^}]*min-height:\s*44px[^}]*font-size:\s*12px/s)
+  assert.match(styles, /\.mobile-inbox-activity\s*\{[^}]*font-size:\s*12px/s)
+})
+
 test('mobile conversation controls preserve per-customer scroll and stay thumb reachable', () => {
   assert.match(appSource, /customerScrollPositionsRef = useRef\(new Map\(\)\)/)
   assert.match(appSource, /scrollCustomerIdRef = useRef\(activeCustomerId\)/)
@@ -95,7 +104,7 @@ test('mobile conversation controls preserve per-customer scroll and stay thumb r
   assert.match(styles, /@media \(max-width: 720px\)\s*\{\s*button\s*\{\s*min-height:\s*44px/s)
   assert.match(styles, /\.archived-customers button\s*\{[^}]*min-height:\s*44px/s)
   assert.match(styles, /\.mobile-archived-customer button\s*\{[^}]*min-height:\s*44px/s)
-  assert.match(styles, /@media \(max-width: 380px\)[\s\S]*?\.chat-contact > span\s*\{\s*font-size:/)
+  assert.match(styles, /\.chat-contact > span\s*\{[^}]*font-size:\s*12px/)
 })
 
 test('unavailable search and attachment controls say Coming soon', () => {

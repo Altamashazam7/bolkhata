@@ -127,7 +127,7 @@ test('due badges use a high-contrast red and balance stands out from activity', 
   assert.ok(getContrastRatio(dueText, dueBackground) >= 4.5)
   assert.match(styles, /\.whatsapp-v2-navigation \.contact-amount\s*\{[^}]*font-size:\s*12px/s)
   assert.match(styles, /\.mobile-inbox-copy > \.balance-owed\s*\{[^}]*color:\s*#991b1b/s)
-  assert.match(styles, /\.mobile-inbox-activity\s*\{[^}]*font-size:\s*10px/s)
+  assert.match(styles, /\.mobile-inbox-activity\s*\{[^}]*font-size:\s*12px/s)
 })
 
 test('feature-flagged inbox rows show customer, balance, activity, and activity time', () => {
@@ -169,7 +169,7 @@ test('inbox renders cache freshness and blocks accounting writes while offline',
 test('cached inbox stays private until auth is verified, then remains readable offline', () => {
   assert.match(appSource, /const \[bootInbox\] = useState\(\(\) => readBootInboxCache\(\)\)/)
   assert.match(appSource, /const \[customers, setCustomers\] = useState\(\(\) =>\s*bootInbox\?\.customers\.filter/)
-  assert.match(appSource, /if \(authLoading\) return <LoadingScreen message="Checking your account…"/)
+  assert.match(appSource, /if \(authLoading\) return <LoadingScreen message="Verifying your account…"/)
   assert.match(appSource, /if \(authLoadError\) \{/)
   assert.match(appSource, /if \(!authUser\) return <AuthScreen \/>/)
   assert.match(appSource, /if \(!isOnline\) \{\s*setLedgerSyncing\(false\)\s*setDataOwnerUserId\(authenticatedUserId\)[\s\S]*?if \(hasCachedInbox\) \{\s*setDataLoadError\(''\)/)
