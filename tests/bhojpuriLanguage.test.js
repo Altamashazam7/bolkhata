@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseMessage } from '../src/messageParser.js'
 
-const ledger = { Ramesh: 300 }
+const ledger = { ramesh: 300 }
+const contacts = [{ id: 'ramesh', name: 'Ramesh' }]
 
 const loanPhrases = [
   ['रमेश 500 रुपया उधार लिहलस', 500],
@@ -55,10 +56,11 @@ const balancePhrases = [
 
 for (const phrase of balancePhrases) {
   test(`parses Bhojpuri balance query: ${phrase}`, () => {
-    assert.deepEqual(parseMessage(phrase, ledger, [], undefined, 'Ramesh'), {
+    assert.deepEqual(parseMessage(phrase, ledger, [], contacts, 'Ramesh', 'ramesh'), {
       kind: 'reply',
       text: 'Ramesh ka ₹300 baaki hai.',
-      balance: { contact: 'Ramesh', amount: 300 },
+      customerId: 'ramesh',
+      balance: { customerId: 'ramesh', contact: 'Ramesh', amount: 300 },
     })
   })
 }

@@ -5,8 +5,22 @@ import {
   clearCustomerDraft,
   getCustomerDraft,
   getCustomerDraftKey,
+  readCustomerDrafts,
   saveCustomerDraft,
+  writeCustomerDrafts,
 } from '../src/customerDrafts.js'
+
+function createStorage() {
+  const entries = new Map()
+  return {
+    getItem(key) {
+      return entries.get(key) ?? null
+    },
+    setItem(key, value) {
+      entries.set(key, value)
+    },
+  }
+}
 
 test('drafts restore after switching away from and back to a customer', () => {
   const rameshKey = getCustomerDraftKey('account-1', 'ramesh')
@@ -24,6 +38,25 @@ test('drafts are isolated by account even when customer IDs match', () => {
 
   assert.equal(getCustomerDraft(drafts, secondAccountKey), '')
   assert.equal(getCustomerDraft(drafts, firstAccountKey), 'first account draft')
+})
+
+test('drafts persist across reloads without crossing account or customer boundaries', () => {
+  const storage = createStorage()
+  const rameshKey = getCustomerDraftKey('account-1', 'ramesh')
+  const ramizKey = getCustomerDraftKey('account-1', 'ramiz')
+  const otherAccountKey = getCustomerDraftKey('account-2', 'ramesh')
+  const drafts = saveCustomerDraft(
+    saveCustomerDraft({}, rameshKey, '850 udhar'),
+    otherAccountKey,
+    'private draft for account 2',
+  )
+
+  assert.equal(writeCustomerDrafts(drafts, storage), true)
+  const restoredDrafts = readCustomerDrafts(storage)
+
+  assert.equal(getCustomerDraft(restoredDrafts, rameshKey), '850 udhar')
+  assert.equal(getCustomerDraft(restoredDrafts, ramizKey), '')
+  assert.equal(getCustomerDraft(restoredDrafts, otherAccountKey), 'private draft for account 2')
 })
 
 test('clearing a sent draft preserves all other customer and account drafts', () => {

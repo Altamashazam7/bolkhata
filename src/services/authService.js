@@ -4,6 +4,10 @@ export function getAuthSession() {
   return supabase.auth.getSession()
 }
 
+export function getVerifiedAuthUser() {
+  return supabase.auth.getUser()
+}
+
 export function subscribeToAuthChanges(callback) {
   const { data: { subscription } } = supabase.auth.onAuthStateChange(callback)
   return subscription

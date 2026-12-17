@@ -3,6 +3,7 @@ import { buildTodaySummary, parseMessage, formatRupees } from './messageParser'
 import { formatBalance, getBalancePresentation } from './amounts.js'
 import { contactDetails, detectSourceLanguage, normalizeName } from './contactMatching'
 import { buildLedger } from './ledger.js'
+import { restoreVerifiedAuthUser } from './authSession.js'
 import {
   confirmConversationHistoryClear,
   applyConversationTransactionAction,
@@ -45,7 +46,12 @@ import {
   recordCustomerMatch,
 } from './services/customerIdentityService.js'
 import { getAuditCustomerId } from './customerIdentity.js'
-import { getAuthSession, logout, subscribeToAuthChanges } from './services/authService.js'
+import {
+  getAuthSession,
+  getVerifiedAuthUser,
+  logout,
+  subscribeToAuthChanges,
+} from './services/authService.js'
 import { getShopProfile } from './services/shopProfileService.js'
 import {
   AccountErrorScreen,
@@ -80,9 +86,9 @@ import { createAccountSyncChannel } from './accountSync.js'
 import {
   clearInboxCache,
   createInboxCacheSnapshot,
-  isInboxCacheDowngrade,
   readBootInboxCache,
   readInboxCache,
+  replaceInboxCache,
   writeInboxCache,
 } from './inboxCache.js'
 import {
@@ -100,7 +106,9 @@ import {
   clearCustomerDraft,
   getCustomerDraft,
   getCustomerDraftKey,
+  readCustomerDrafts,
   saveCustomerDraft,
+  writeCustomerDrafts,
 } from './customerDrafts.js'
 import './App.css'
 
@@ -1207,7 +1215,7 @@ function App() {
     bootInbox?.customers.filter((customer) => !customer.archived) ?? [],
   )
   const [allCustomers, setAllCustomers] = useState(bootInbox?.customers ?? [])
-  const [customerDrafts, setCustomerDrafts] = useState({})
+  const [customerDrafts, setCustomerDrafts] = useState(readCustomerDrafts)
   const [activeCustomerId, setActiveCustomerId] = useState(() =>
     bootInbox?.customers.find((customer) => !customer.archived)?.id ?? null,
   )
@@ -1332,6 +1340,10 @@ function App() {
   }, [messages])
 
   useEffect(() => {
+    writeCustomerDrafts(customerDrafts)
+  }, [customerDrafts])
+
+  useEffect(() => {
     const timer = window.setTimeout(
       () => setDebouncedCustomerSearch(customerSearch.trim()),
       250,
@@ -1417,10 +1429,8 @@ function App() {
 
   useEffect(() => {
     let active = true
-    const applyAuthUser = (user, event) => {
+    const applyAuthUser = (user) => {
       const userId = user?.id ?? null
-      const previousUserId = authUserIdRef.current
-      if (event === 'SIGNED_OUT' && previousUserId) clearInboxCache(previousUserId)
       if (authUserIdRef.current !== userId) {
         authUserIdRef.current = userId
         setShopProfile(null)
@@ -1439,7 +1449,7 @@ function App() {
           loading: false,
           error: '',
         })
-        setSearchTargetMessageId(null)
+        setSearchHighlight(null)
         setTransactionHistoryCustomerId(null)
         setCustomerDialog(null)
         setLedger({})
@@ -1457,7 +1467,7 @@ function App() {
         setMobileInboxOpen(whatsappV2NavigationEnabled)
         if (userId) {
           const cachedInbox = readInboxCache(userId)
-          if (cachedInbox?.customers.length) {
+          if (cachedInbox) {
             const activeCustomers = cachedInbox.customers.filter((customer) => !customer.archived)
             setTransactions([])
             setAllCustomers(cachedInbox.customers)
@@ -1483,7 +1493,8 @@ function App() {
     }
 
     const subscription = subscribeToAuthChanges((event, session) => {
-      applyAuthUser(session?.user ?? null, event)
+      if (event === 'INITIAL_SESSION') return
+      applyAuthUser(session?.user ?? null)
       setAuthLoading(false)
       setAuthLoadError('')
       if (event === 'PASSWORD_RECOVERY') setIsPasswordRecovery(true)
@@ -1491,10 +1502,15 @@ function App() {
     })
 
     getAuthSession()
-      .then(({ data, error }) => {
+      .then(async ({ data, error }) => {
         if (error) throw error
         if (!active) return
-        applyAuthUser(data.session?.user ?? null)
+        const user = await restoreVerifiedAuthUser(data.session, {
+          online: navigator.onLine,
+          getVerifiedUser: getVerifiedAuthUser,
+        })
+        if (!active) return
+        applyAuthUser(user)
         setAuthLoading(false)
       })
       .catch((error) => {
@@ -1553,6 +1569,7 @@ function App() {
     ledgerDataStale || activityDataStale
   const offlineReadOnly = !isOnline || !authenticatedUserId || authLoading ||
     Boolean(authLoadError)
+  const hasCachedCustomerData = hasCachedInbox && allCustomers.length > 0
   const notConnected = Boolean(authLoadError) || (authLoading && hasCachedInbox)
   const inboxTodayCollection = inboxDataStale && hasCachedInbox
     ? cachedTodayCollection
@@ -1694,32 +1711,7 @@ function App() {
           activity,
           summary: getInboxSummary(storedCustomers, storedLedger, storedTransactions),
         })
-        const existingCache = readInboxCache(authenticatedUserId)
-        if (existingCache && isInboxCacheDowngrade(existingCache, snapshot)) {
-          const cachedCustomers = existingCache.customers.filter((customer) => !customer.archived)
-          setAllCustomers(existingCache.customers)
-          setCustomers(cachedCustomers)
-          setLedger(existingCache.balances)
-          setCachedActivity(existingCache.activity)
-          setCachedTodayCollection(existingCache.summary.todayCollection ?? 0)
-          setInboxUpdatedAt(existingCache.updatedAt)
-          setHasCachedInbox(true)
-          setActiveCustomerId((current) =>
-            cachedCustomers.some((customer) => customer.id === current)
-              ? current
-              : cachedCustomers[0]?.id ?? null,
-          )
-          setDataOwnerUserId(authenticatedUserId)
-          setDataLoadError('')
-          setLedgerSyncing(false)
-          setMessagesLoading(false)
-          setLedgerDataStale(true)
-          setActivityDataStale(true)
-          showNotice('Server data was incomplete. Keeping your cached customers and balances.', 'warning')
-          return
-        }
-
-        const cacheWritten = writeInboxCache(snapshot)
+        const cacheWritten = replaceInboxCache(snapshot)
         setTransactions(storedTransactions)
         setAllCustomers(storedCustomers)
         setCustomers(activeCustomers)
@@ -1735,7 +1727,7 @@ function App() {
         setCachedActivity(activity)
         setCachedTodayCollection(snapshot.summary.todayCollection)
         setInboxUpdatedAt(snapshot.updatedAt)
-        setHasCachedInbox(cacheWritten || Boolean(existingCache?.customers.length))
+        setHasCachedInbox(cacheWritten)
         setLedgerDataStale(false)
         if (activeCustomers.length === 0) {
           setMessagesLoading(false)
@@ -1750,6 +1742,7 @@ function App() {
           setDataLoadError('')
           setLedgerDataStale(true)
           setMessagesLoading(false)
+          showNotice('Could not verify complete server data. Keeping your cached customers and balances.', 'warning')
         } else {
           setDataLoadError('Could not load your customer ledger. Please retry.')
         }
@@ -1907,7 +1900,11 @@ function App() {
     try {
       const { data, error } = await getAuthSession()
       if (error) throw error
-      setAuthUser(data.session?.user ?? null)
+      const user = await restoreVerifiedAuthUser(data.session, {
+        online: navigator.onLine,
+        getVerifiedUser: getVerifiedAuthUser,
+      })
+      setAuthUser(user)
     } catch (error) {
       console.error('Failed to restore authentication session:', error)
       setAuthLoadError('Could not check your sign-in status. Please retry.')
@@ -2861,12 +2858,8 @@ function App() {
     )
     : null
 
-  const canShowCachedInboxBeforeAuth = hasCachedInbox &&
-    (authLoading || Boolean(authLoadError))
-  if (authLoading && !canShowCachedInboxBeforeAuth) {
-    return <LoadingScreen message="Checking your account…" />
-  }
-  if (authLoadError && !canShowCachedInboxBeforeAuth) {
+  if (authLoading) return <LoadingScreen message="Checking your account…" />
+  if (authLoadError) {
     return (
       <AccountErrorScreen
         title="Account check failed"
@@ -2884,11 +2877,11 @@ function App() {
       />
     )
   }
-  if (!authUser && !canShowCachedInboxBeforeAuth) return <AuthScreen />
-  if (authUser && shopProfileUserId !== authUser.id && !hasCachedInbox) {
+  if (!authUser) return <AuthScreen />
+  if (authUser && shopProfileUserId !== authUser.id && !hasCachedCustomerData) {
     return <LoadingScreen message="Loading your shop profile…" />
   }
-  if (shopProfileError && !hasCachedInbox) {
+  if (shopProfileError && !hasCachedCustomerData) {
     return (
       <AccountErrorScreen
         title="Shop profile unavailable"
@@ -2902,7 +2895,7 @@ function App() {
       />
     )
   }
-  if (!shopProfile && !hasCachedInbox) {
+  if (!shopProfile && !hasCachedCustomerData) {
     return (
       <ShopProfileScreen
         user={authUser}

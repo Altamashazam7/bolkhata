@@ -56,33 +56,57 @@ export function createTransactionRepository({
 
       const from = offset
       const to = offset + limit - 1
-      const { data, error } = await client
+      const { data, error, count } = await client
         .from('transactions')
-        .select(transactionSelection)
+        .select(transactionSelection, { count: 'exact' })
         .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
         .range(from, to)
 
       if (error) throw error
+      if (!Number.isInteger(count) || count < 0) {
+        throw new Error('Could not verify the complete transaction response.')
+      }
+      const expectedPageLength = Math.min(limit, Math.max(0, count - offset))
+      if (!Array.isArray(data) || data.length !== expectedPageLength) {
+        throw new Error('The transaction response was incomplete.')
+      }
 
       return {
         transactions: data.map(mapTransaction),
         nextOffset: offset + data.length,
-        hasMore: data.length === limit,
+        totalCount: count,
+        hasMore: offset + data.length < count,
       }
     },
 
     async getAll() {
       const transactions = []
+      const transactionIds = new Set()
       let offset = 0
       let hasMore = true
+      let expectedCount = null
 
       while (hasMore) {
         const page = await this.getPage({ offset, limit: TRANSACTION_PAGE_SIZE })
+        if (expectedCount !== null && page.totalCount !== expectedCount) {
+          throw new Error('The transaction response changed during synchronisation.')
+        }
+        expectedCount = page.totalCount
+        for (const transaction of page.transactions) {
+          if (transactionIds.has(transaction.id)) {
+            throw new Error('The transaction response contained duplicate records.')
+          }
+          transactionIds.add(transaction.id)
+        }
         transactions.push(...page.transactions)
         offset = page.nextOffset
         hasMore = page.hasMore
       }
 
+      if (transactions.length !== expectedCount) {
+        throw new Error('The transaction response was incomplete.')
+      }
       return transactions
     },
 

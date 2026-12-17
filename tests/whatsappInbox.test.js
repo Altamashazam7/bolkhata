@@ -166,20 +166,22 @@ test('inbox renders cache freshness and blocks accounting writes while offline',
   assert.match(appSource, /function sendMessage\(text\) \{\s*const draftKeyToClear = currentDraftKey\s*if \(!requireOnlineForWrite\(\)\) return/)
 })
 
-test('cached inbox renders during auth checks and auth failures stay read-only', () => {
+test('cached inbox stays private until auth is verified, then remains readable offline', () => {
   assert.match(appSource, /const \[bootInbox\] = useState\(\(\) => readBootInboxCache\(\)\)/)
   assert.match(appSource, /const \[customers, setCustomers\] = useState\(\(\) =>\s*bootInbox\?\.customers\.filter/)
-  assert.match(appSource, /const canShowCachedInboxBeforeAuth = hasCachedInbox &&\s*\(authLoading \|\| Boolean\(authLoadError\)\)/)
-  assert.match(appSource, /if \(authLoading && !canShowCachedInboxBeforeAuth\)/)
-  assert.match(appSource, /if \(authLoadError && !canShowCachedInboxBeforeAuth\)/)
+  assert.match(appSource, /if \(authLoading\) return <LoadingScreen message="Checking your account…"/)
+  assert.match(appSource, /if \(authLoadError\) \{/)
+  assert.match(appSource, /if \(!authUser\) return <AuthScreen \/>/)
+  assert.match(appSource, /if \(!isOnline\) \{\s*setLedgerSyncing\(false\)\s*setDataOwnerUserId\(authenticatedUserId\)[\s\S]*?if \(hasCachedInbox\) \{\s*setDataLoadError\(''\)/)
   assert.match(appSource, /Not connected · read-only/)
   assert.match(appSource, /const offlineReadOnly = !isOnline \|\| !authenticatedUserId \|\| authLoading \|\|\s*Boolean\(authLoadError\)/)
 })
 
 test('cached balances are not recalculated from an empty pre-sync transaction list', () => {
   assert.match(appSource, /if \(ledgerDataStale\) return\s*setLedger\(buildLedger\(allCustomers, transactions\)\)/)
-  assert.match(appSource, /if \(existingCache && isInboxCacheDowngrade\(existingCache, snapshot\)\) \{[\s\S]*?setCustomers\(cachedCustomers\)/)
-  assert.match(appSource, /setLedger\(existingCache\.balances\)/)
+  assert.match(appSource, /const cacheWritten = replaceInboxCache\(snapshot\)/)
+  assert.match(appSource, /setLedger\(storedLedger\)/)
+  assert.match(appSource, /Could not verify complete server data\. Keeping your cached customers and balances\./)
 })
 
 test('offline add customer actions cannot open the customer dialog', () => {

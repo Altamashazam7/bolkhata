@@ -217,7 +217,7 @@ test('both tabs converge after all requested concurrent ledger operation pairs',
       }
       const environment = { BroadcastChannel: TestBroadcastChannel }
       const refresh = (tab) => {
-        balances[tab] = buildLedger([customer], transactions).Amit
+        balances[tab] = buildLedger([customer], transactions)[customer.id]
       }
       const userId = `scenario-${index}`
       const tabs = [0, 1].map((tab) =>

@@ -168,10 +168,23 @@ export function writeInboxCache(cache, storage) {
     return false
   }
 
+  return persistInboxCache(cache, storage, false)
+}
+
+export function replaceInboxCache(cache, storage) {
+  if (!cache?.userId || !isValidCache(cache, cache.userId)) return false
+  return persistInboxCache(cache, storage, true)
+}
+
+function persistInboxCache(cache, storage, authoritative) {
   try {
     const target = storage ?? globalThis.localStorage
     const existingCache = readInboxCache(cache.userId, target)
-    if (existingCache && isInboxCacheDowngrade(existingCache, cache)) {
+    if (
+      !authoritative &&
+      existingCache &&
+      isInboxCacheDowngrade(existingCache, cache)
+    ) {
       console.warn('Skipped a customer inbox cache downgrade.')
       return false
     }

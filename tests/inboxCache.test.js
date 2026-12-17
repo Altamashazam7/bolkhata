@@ -8,6 +8,7 @@ import {
   isInboxCacheDowngrade,
   readBootInboxCache,
   readInboxCache,
+  replaceInboxCache,
   writeInboxCache,
 } from '../src/inboxCache.js'
 
@@ -148,6 +149,36 @@ test('prevents a smaller incoming snapshot from downgrading populated cache', ()
   assert.equal(isInboxCacheDowngrade(original, smaller), true)
   assert.equal(writeInboxCache(smaller, storage), false)
   assert.deepEqual(readInboxCache('account-a', storage), original)
+})
+
+test('authoritative complete snapshots apply deletions and confirmed empty accounts', () => {
+  const storage = createStorage()
+  const original = createSnapshot('account-a', {
+    customers: [
+      { id: 'one', name: 'Ramesh', aliases: [] },
+      { id: 'two', name: 'Mohan', aliases: [] },
+    ],
+    balances: { one: 500, two: 200 },
+    activity: {
+      one: { text: 'Recent activity', time: '10:00 AM' },
+      two: { text: 'Earlier activity', time: '9:00 AM' },
+    },
+  })
+  writeInboxCache(original, storage)
+
+  const deleted = createSnapshot('account-a')
+  assert.equal(replaceInboxCache(deleted, storage), true)
+  assert.deepEqual(readInboxCache('account-a', storage), deleted)
+
+  const empty = createSnapshot('account-a', {
+    customers: [],
+    balances: {},
+    activity: {},
+    summary: { todayCollection: 0 },
+  })
+  assert.equal(replaceInboxCache(empty, storage), true)
+  assert.deepEqual(readInboxCache('account-a', storage), empty)
+  assert.equal(inspectInboxCache('account-a', storage).state, 'empty')
 })
 
 test('does not guess between cached accounts when no active account is recorded', () => {

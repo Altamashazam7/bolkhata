@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { createCustomerRepository } from '../src/repositories/customerRepositoryFactory.js'
 
-function createOwnerScopedClient(rowsByTable) {
+function createOwnerScopedClient(rowsByTable, { reportedCounts = {}, pageLimits = {} } = {}) {
   const filters = []
 
   return {
@@ -11,7 +11,8 @@ function createOwnerScopedClient(rowsByTable) {
     from(table) {
       const query = {
         filters: [],
-        select() {
+        select(_columns, options = {}) {
+          query.exactCount = options.count === 'exact'
           return query
         },
         eq(column, value) {
@@ -21,13 +22,17 @@ function createOwnerScopedClient(rowsByTable) {
         order() {
           return query
         },
-        then(resolve) {
+        async range(from, to) {
           filters.push({ table, filters: query.filters })
           const userId = query.filters.find(([column]) => column === 'user_id')?.[1]
-          resolve({
-            data: (rowsByTable[table] ?? []).filter((row) => row.user_id === userId),
+          const rows = (rowsByTable[table] ?? []).filter((row) => row.user_id === userId)
+          return {
+            data: rows.slice(from, Math.min(to + 1, from + (pageLimits[table] ?? Infinity))),
+            count: query.exactCount
+              ? Object.hasOwn(reportedCounts, table) ? reportedCounts[table] : rows.length
+              : null,
             error: null,
-          })
+          }
         },
       }
       return query
@@ -80,6 +85,19 @@ test('customer matching loads customers and aliases only for the authenticated o
       { table: 'customer_aliases', userFilter: ['user_id', 'user-b'] },
     ],
   )
+})
+
+test('rejects a customer response whose exact count exceeds returned rows', async () => {
+  const client = createOwnerScopedClient(
+    { customers: [{ id: 'customer-a', user_id: 'user-a', name: 'Ramesh' }] },
+    { reportedCounts: { customers: 2 } },
+  )
+  const repository = createCustomerRepository({
+    client,
+    authenticateUser: async (expectedUserId) => expectedUserId,
+  })
+
+  await assert.rejects(repository.getAll('user-a'), /customer response was incomplete/)
 })
 
 test('identity migration and RLS enforce per-user aliases and audit ownership', async () => {

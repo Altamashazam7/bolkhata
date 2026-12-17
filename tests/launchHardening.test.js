@@ -69,7 +69,7 @@ test('resolves picker selections by customer id after reload', () => {
   )
   assert.equal(
     resolveCustomerSelection(
-      { customerMatches: [{ contact: { id: 'kiran', name: 'Kiran' } }] },
+      { customerMatches: [{ contact: { id: 'kiran-store', name: 'Kiran Store' } }] },
       { id: 'kiran-store', name: 'Kiran Store' },
       [
         { id: 'kiran', name: 'Kiran' },
@@ -145,18 +145,18 @@ test('recalculates the shop summary after a historical edit', () => {
 
 test('total to collect excludes advances but includes archived debt', () => {
   const customers = [
-    { name: 'Ramesh', archived: false },
-    { name: 'Rahul', archived: true },
+    { id: 'ramesh', name: 'Ramesh', archived: false },
+    { id: 'rahul', name: 'Rahul', archived: true },
   ]
-  const ledger = { Ramesh: 2500, Rahul: 125, Geeta: -50 }
+  const ledger = { ramesh: 2500, rahul: 125, geeta: -50 }
 
   assert.equal(getOutstandingTotal(customers, ledger), 2625)
 })
 
 test('collection breakdown separates active dues, archived dues, and advances without changing total', () => {
-  const active = [{ name: 'Ramesh' }, { name: 'Sita' }]
-  const archived = [{ name: 'Rahul' }]
-  const ledger = { Ramesh: 250, Sita: -50, Rahul: 125 }
+  const active = [{ id: 'ramesh', name: 'Ramesh' }, { id: 'sita', name: 'Sita' }]
+  const archived = [{ id: 'rahul', name: 'Rahul' }]
+  const ledger = { ramesh: 250, sita: -50, rahul: 125 }
   const breakdown = getCollectionBreakdown(active, archived, ledger)
 
   assert.deepEqual(breakdown, {
@@ -232,7 +232,7 @@ test('search, balances, summaries, archive, and restore scale to 100 customers a
     .filter(({ contact }) => contact === 'Customer 42')
     .reduce((balance, transaction) =>
       balance + (transaction.transactionType === 'loan' ? transaction.amount : -transaction.amount), 0)
-  assert.equal(ledger['Customer 42'], expectedBalance)
+  assert.equal(ledger['customer-42'], expectedBalance)
   assert.equal(Object.keys(ledger).length, 100)
 
   startedAt = performance.now()
@@ -279,7 +279,7 @@ test('search, balances, summaries, archive, and restore scale to 100 customers a
   await repository.restore('customer-42', 'user-1')
   timings.archiveRestoreMs = performance.now() - startedAt
   assert.equal(customerRows.get('customer-42').archived, false)
-  assert.equal(buildLedger(customers, transactions)['Customer 42'], expectedBalance)
+  assert.equal(buildLedger(customers, transactions)['customer-42'], expectedBalance)
 
   console.log(`100 customers / 500 transactions: ${JSON.stringify(timings)}`)
 })

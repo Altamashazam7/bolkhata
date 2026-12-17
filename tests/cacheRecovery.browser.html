@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BolKhata sync and cache recovery browser test</title>
+  </head>
+  <body>
+    <pre id="results">Running online and offline cache recovery test…</pre>
+    <script type="module">
+      import { supabase } from '../src/lib/supabase.js'
+
+      const results = document.querySelector('#results')
+      const accountA = 'browser-fixture-account-a'
+      const accountB = 'browser-fixture-account-b'
+      const customers = [
+        { id: 'browser-ramesh', user_id: accountA, name: 'Ramesh Sharma', archived: false },
+        { id: 'browser-ramiz', user_id: accountA, name: 'Ramiz', archived: false },
+        { id: 'browser-mohan', user_id: accountA, name: 'Mohan Lal', archived: false },
+      ].map((customer, index) => ({
+        ...customer,
+        display_name: customer.name,
+        phone: '',
+        normalized_name: customer.name.toLowerCase(),
+        created_at: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
+      }))
+      const transactionRows = [
+        ['tx-ramesh', 'browser-ramesh', 'Ramesh Sharma', 850],
+        ['tx-ramiz', 'browser-ramiz', 'Ramiz', 500],
+        ['tx-mohan', 'browser-mohan', 'Mohan Lal', 100],
+      ].map(([id, customer_id, name, amount], index) => ({
+        id,
+        customer_id,
+        type: 'udhaar',
+        amount,
+        created_at: new Date(Date.UTC(2026, 1, index + 1)).toISOString(),
+        reversed_at: null,
+        deleted_at: null,
+        customers: { name },
+      }))
+      const cacheKey = `bolkhata:inbox:v2:${encodeURIComponent(accountA)}`
+      const draftKey = 'bolkhata:customer-drafts:v1'
+      const modeKey = 'bolkhata:browser-fixture:mode'
+      const onlineKey = 'bolkhata:browser-fixture:online'
+      const storageKeys = [
+        supabase.auth.storageKey,
+        'bolkhata:inbox:active-account',
+        cacheKey,
+        `bolkhata:inbox:v2:${encodeURIComponent(accountB)}`,
+        draftKey,
+        modeKey,
+        onlineKey,
+      ]
+      const originalValues = new Map(
+        storageKeys.map((key) => [key, localStorage.getItem(key)]),
+      )
+      const checks = []
+      let frame
+
+      function assert(condition, message) {
+        if (!condition) throw new Error(message)
+        checks.push(`PASS ${message}`)
+        results.textContent = checks.join('\n')
+      }
+
+      function makeSession(userId, expiresAt = Math.floor(Date.now() / 1000) + 3600) {
+        return {
+          access_token: `browser-fixture-${userId}`,
+          refresh_token: `browser-fixture-refresh-${userId}`,
+          token_type: 'bearer',
+          expires_in: 3600,
+          expires_at: expiresAt,
+          user: {
+            id: userId,
+            aud: 'authenticated',
+            role: 'authenticated',
+            email: `${userId}@example.test`,
+            app_metadata: { provider: 'email', providers: ['email'] },
+            user_metadata: {},
+            created_at: new Date().toISOString(),
+          },
+        }
+      }
+
+      function getFrameText() {
+        return frame?.contentDocument?.body?.innerText ?? ''
+      }
+
+      function getVisibleCustomers() {
+        return [...(frame?.contentDocument?.querySelectorAll(
+          '.contact-item, .unified-search-customer-result',
+        ) ?? [])]
+          .filter((element) => element.getClientRects().length > 0)
+      }
+
+      function getCache() {
+        const stored = localStorage.getItem(cacheKey)
+        return stored ? JSON.parse(stored) : null
+      }
+
+      function setInputValue(input, value) {
+        const { HTMLInputElement } = input.ownerDocument.defaultView
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+
+      function assertPopulatedAccountA(stage) {
+        const text = getFrameText()
+        assert(
+          ['Ramesh Sharma', 'Ramiz', 'Mohan Lal'].every((name) => text.includes(name)),
+          `${stage}: all three account A customers are visible`,
+        )
+        assert(getVisibleCustomers().length === 3, `${stage}: exactly three customers are listed`)
+        assert(
+          ['₹850', '₹500', '₹100', '₹1,450'].every((amount) => text.includes(amount)),
+          `${stage}: individual balances and ₹1,450 total are preserved`,
+        )
+        const cache = getCache()
+        assert(
+          cache?.userId === accountA && cache.customers.length === 3 &&
+            cache.balances['browser-ramesh'] === 850 &&
+            cache.balances['browser-ramiz'] === 500 &&
+            cache.balances['browser-mohan'] === 100,
+          `${stage}: account A cache integrity and balances are valid`,
+        )
+      }
+
+      async function waitFor(predicate, message) {
+        const deadline = Date.now() + 15000
+        while (Date.now() < deadline) {
+          if (predicate()) return
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        throw new Error(`Timed out: ${message}`)
+      }
+
+      async function reloadAndWait(predicate, message) {
+        frame.contentWindow.location.reload()
+        await waitFor(predicate, message)
+      }
+
+      function setOnline(value) {
+        localStorage.setItem(onlineKey, value ? 'true' : 'false')
+        frame.contentWindow.__setFixtureOnline(value)
+      }
+
+      function setMode(value) {
+        localStorage.setItem(modeKey, value)
+      }
+
+      function clickLogout() {
+        const button = [...(frame?.contentDocument?.querySelectorAll('button') ?? [])]
+          .find((element) => element.textContent.trim() === 'Logout')
+        button?.click()
+        return Boolean(button)
+      }
+
+      function restoreStorage() {
+        for (const [key, value] of originalValues) {
+          if (value === null) localStorage.removeItem(key)
+          else localStorage.setItem(key, value)
+        }
+      }
+
+      async function run() {
+        if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
+          throw new Error('Run this fixture only from the local Vite server.')
+        }
+
+        for (const key of storageKeys) localStorage.removeItem(key)
+        localStorage.setItem(onlineKey, 'true')
+        localStorage.setItem(modeKey, 'complete')
+        localStorage.setItem(draftKey, JSON.stringify({
+          [JSON.stringify([accountA, 'browser-ramesh'])]: '850 udhar draft',
+        }))
+        localStorage.setItem(supabase.auth.storageKey, JSON.stringify(makeSession(accountA)))
+
+        frame = document.createElement('iframe')
+        frame.title = 'BolKhata app under test'
+        frame.style.width = '1280px'
+        frame.style.height = '900px'
+        frame.style.border = '0'
+        const scriptEnd = '/script>'
+        frame.srcdoc = `<!doctype html>
+          <html lang="en">
+            <head>
+              <base href="${location.origin}/">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            </head>
+            <body>
+              <div id="root"></div>
+              <script>
+                const nativeFetch = window.fetch.bind(window)
+                const accountA = '${accountA}'
+                const fixtureCustomers = ${JSON.stringify(customers)}
+                const fixtureTransactions = ${JSON.stringify(transactionRows)}
+                const customerDraftStorageKey = '${draftKey}'
+                const authStorageKey = '${supabase.auth.storageKey}'
+                Object.defineProperty(navigator, 'onLine', {
+                  configurable: true,
+                  get: () => localStorage.getItem('${onlineKey}') !== 'false',
+                })
+                window.__setFixtureOnline = (online) => {
+                  window.dispatchEvent(new Event(online ? 'online' : 'offline'))
+                }
+                window.fetch = async (input, init = {}) => {
+                  const url = new URL(typeof input === 'string' ? input : input.url, location.href)
+                  const mode = localStorage.getItem('${modeKey}') || 'complete'
+                  if (url.pathname.includes('/auth/v1/token')) {
+                    if (mode === 'auth-failure') {
+                      return new Response(JSON.stringify({ message: 'Temporary auth outage' }), {
+                        status: 503,
+                        headers: { 'Content-Type': 'application/json' },
+                      })
+                    }
+                    return nativeFetch(input, init)
+                  }
+                  if (url.pathname.includes('/auth/v1/user')) {
+                    if (mode === 'auth-failure') {
+                      return new Response(JSON.stringify({ message: 'Temporary auth outage' }), {
+                        status: 503,
+                        headers: { 'Content-Type': 'application/json' },
+                      })
+                    }
+                    const storedSession = JSON.parse(localStorage.getItem(authStorageKey) || 'null')
+                    return new Response(JSON.stringify(storedSession?.user ?? null), {
+                      status: storedSession?.user ? 200 : 401,
+                      headers: { 'Content-Type': 'application/json' },
+                    })
+                  }
+                  if (url.pathname.includes('/auth/v1/logout')) {
+                    if (mode === 'logout-failure') {
+                      return new Response(JSON.stringify({ message: 'Logout unavailable' }), {
+                        status: 503,
+                        headers: { 'Content-Type': 'application/json' },
+                      })
+                    }
+                    return new Response(null, { status: 204 })
+                  }
+                  if (!url.pathname.includes('/rest/v1/')) return nativeFetch(input, init)
+                  if (mode === 'network-failure') {
+                    return new Response(JSON.stringify({ message: 'Fixture network failure' }), {
+                      status: 503,
+                      headers: { 'Content-Type': 'application/json' },
+                    })
+                  }
+
+                  const table = url.pathname.split('/').pop()
+                  const session = JSON.parse(localStorage.getItem(authStorageKey) || 'null')
+                  const userId = session?.user?.id
+                  let rows = []
+                  if (table === 'customers') {
+                    rows = userId === accountA ? fixtureCustomers : []
+                    if (mode === 'deleted') rows = rows.filter(({ id }) => id !== 'browser-mohan')
+                    if (mode === 'empty') rows = []
+                    if (mode === 'incomplete') rows = rows.slice(0, 2)
+                  } else if (table === 'customer_aliases') {
+                    rows = []
+                  } else if (table === 'transactions') {
+                    rows = userId === accountA ? fixtureTransactions : []
+                    if (mode === 'deleted') rows = rows.filter(({ customer_id }) => customer_id !== 'browser-mohan')
+                    if (mode === 'empty') rows = []
+                  } else if (table === 'shop_profile') {
+                    rows = [{
+                      user_id: userId,
+                      shop_name: 'Fixture Shop',
+                      owner_name: 'Fixture Owner',
+                      phone: '',
+                      upi_id: '',
+                    }]
+                  }
+
+                  const requestedRange = new Headers(input.headers || init.headers || {}).get('Range') || '0-999'
+                  const [rangeStart, rangeEnd] = requestedRange.split('-').map(Number)
+                  const page = rows.slice(rangeStart, rangeEnd + 1)
+                  const reportedTotal = mode === 'incomplete' && table === 'customers'
+                    ? fixtureCustomers.length
+                    : rows.length
+                  const rangeEndValue = page.length ? rangeStart + page.length - 1 : '*'
+                  const headers = {
+                    'Content-Type': 'application/json',
+                    'Content-Range': String(rangeStart) + '-' + String(rangeEndValue) + '/' + String(reportedTotal),
+                  }
+                  return new Response(JSON.stringify(page), { status: 200, headers })
+                }
+              <${scriptEnd}
+              <script type="module">
+                import RefreshRuntime from '/@react-refresh'
+                RefreshRuntime.injectIntoGlobalHook(window)
+                window.$RefreshReg$ = () => {}
+                window.$RefreshSig$ = () => (type) => type
+                window.__vite_plugin_react_preamble_installed__ = true
+              <${scriptEnd}
+              <script type="module" src="/src/main.jsx"><${scriptEnd}
+            </body>
+          </html>`
+        document.body.append(frame)
+
+        await waitFor(
+          () => getFrameText().includes('Synced') &&
+            ['Ramesh Sharma', 'Ramiz', 'Mohan Lal'].every((name) => getFrameText().includes(name)),
+          'complete online sync should render account A',
+        )
+        assertPopulatedAccountA('initial online load')
+        const search = frame.contentDocument.querySelector('[aria-label="Search customers and messages"]')
+        setInputValue(search, 'Ramesh Sharma')
+        await waitFor(
+          () => getVisibleCustomers().length === 1,
+          'customer search should filter the loaded account data',
+        )
+        assert(
+          getFrameText().includes('Ramesh Sharma') && !getFrameText().includes('Ramiz'),
+          'search returns the matching customer without leaking other results',
+        )
+        setInputValue(search, '')
+
+        await reloadAndWait(
+          () => getFrameText().includes('Synced') && getVisibleCustomers().length === 3,
+          'online reload should restore then synchronise the same three customers',
+        )
+        assertPopulatedAccountA('online reload')
+        assert(
+          frame.contentDocument.querySelector('[aria-label="Message"]')?.value === '850 udhar draft',
+          'account and customer-specific draft survives reload',
+        )
+
+        setOnline(false)
+        await waitFor(() => getFrameText().includes('Offline · read-only'), 'offline status')
+        await reloadAndWait(
+          () => getFrameText().includes('Offline · read-only') && getVisibleCustomers().length === 3,
+          'offline reload should restore the cached customers',
+        )
+        assertPopulatedAccountA('offline reload')
+        assert(
+          frame.contentDocument.querySelector('[aria-label="Add customer"]')?.disabled &&
+            frame.contentDocument.querySelector('[aria-label="Send message"]')?.disabled,
+          'offline writes remain blocked',
+        )
+        assert(
+          frame.contentDocument.querySelector('[aria-label="Message"]')?.value === '850 udhar draft',
+          'draft remains available after offline reload',
+        )
+
+        setMode('network-failure')
+        setOnline(true)
+        await waitFor(
+          () => getFrameText().includes('Could not verify complete server data.'),
+          'failed online requests should report a sync warning',
+        )
+        assertPopulatedAccountA('network failure')
+
+        setMode('incomplete')
+        await reloadAndWait(
+          () => getFrameText().includes('Could not verify complete server data.'),
+          'incomplete customer response should report a sync warning',
+        )
+        assertPopulatedAccountA('incomplete response')
+
+        setMode('deleted')
+        setOnline(false)
+        await waitFor(() => getFrameText().includes('Offline · read-only'), 'offline before deletion sync')
+        setOnline(true)
+        await waitFor(
+          () => getFrameText().includes('Synced') && getVisibleCustomers().length === 2,
+          'complete response with a confirmed deletion should apply',
+        )
+        assert(
+          getFrameText().includes('Ramesh Sharma') && getFrameText().includes('Ramiz') &&
+            !getFrameText().includes('Mohan Lal') && getFrameText().includes('₹1,350'),
+          'authoritative customer deletion updates the list and total',
+        )
+        assert(getCache()?.customers.length === 2, 'authoritative deletion is persisted to cache')
+
+        setMode('empty')
+        setOnline(false)
+        await waitFor(() => getFrameText().includes('Offline · read-only'), 'offline before empty sync')
+        setOnline(true)
+        await waitFor(
+          () => getFrameText().includes('No customers yet') && getVisibleCustomers().length === 0,
+          'verified empty account should replace the populated snapshot',
+        )
+        assert(getCache()?.customers.length === 0, 'confirmed empty account is cached as empty')
+
+        setMode('complete')
+        localStorage.setItem(supabase.auth.storageKey, JSON.stringify(makeSession(accountA)))
+        await reloadAndWait(
+          () => getFrameText().includes('Synced') && getVisibleCustomers().length === 3,
+          'account A should recover after the empty-account fixture',
+        )
+        assertPopulatedAccountA('recovered account A')
+
+        localStorage.setItem(supabase.auth.storageKey, JSON.stringify(makeSession(accountB)))
+        await reloadAndWait(
+          () => getFrameText().includes('No customers yet') && getVisibleCustomers().length === 0,
+          'account B should load without account A data',
+        )
+        assert(
+          !['Ramesh Sharma', 'Ramiz', 'Mohan Lal'].some((name) => getFrameText().includes(name)),
+          'account B never sees account A customers',
+        )
+        assert(getCache()?.userId === accountA && getCache().customers.length === 3,
+          'account switching preserves account A cache without selecting it for account B')
+
+        localStorage.setItem(
+          supabase.auth.storageKey,
+          JSON.stringify(makeSession(accountA)),
+        )
+        setMode('auth-failure')
+        await reloadAndWait(
+          () => getFrameText().includes('Account check failed') ||
+            getFrameText().includes('Welcome back'),
+          'temporary server authentication failure should not display protected cache',
+        )
+        assert(
+          !['Ramesh Sharma', 'Ramiz', 'Mohan Lal'].some((name) => getFrameText().includes(name)),
+          'temporary auth failure withholds cached customers',
+        )
+        assert(getCache()?.userId === accountA && getCache().customers.length === 3,
+          'temporary auth failure preserves valid account A cache')
+
+        setMode('complete')
+        localStorage.setItem(supabase.auth.storageKey, JSON.stringify(makeSession(accountA)))
+        await reloadAndWait(
+          () => getFrameText().includes('Synced') && getVisibleCustomers().length === 3,
+          'account A should recover after temporary auth failure',
+        )
+        assertPopulatedAccountA('authentication recovery')
+
+        setMode('logout-failure')
+        assert(clickLogout(), 'logout control is present for the signed-in account')
+        await waitFor(
+          () => getFrameText().includes('Could not log out. Please try again.'),
+          'failed explicit logout should report failure',
+        )
+        assert(getCache()?.userId === accountA, 'failed logout preserves the account cache')
+        assert(
+          getFrameText().includes('Ramesh Sharma'),
+          'failed logout leaves the signed-in account view available',
+        )
+
+        setMode('complete')
+        assert(clickLogout(), 'logout control remains available after a failed attempt')
+        await waitFor(
+          () => getFrameText().includes('Welcome back'),
+          'successful explicit logout should revoke the protected view',
+        )
+        assert(localStorage.getItem(cacheKey) === null, 'successful explicit logout clears account A cache')
+
+        results.textContent = checks.join('\n')
+      }
+
+      run()
+        .catch((error) => {
+          results.textContent = `FAIL ${error.message}`
+          console.error(error)
+        })
+        .finally(() => {
+          frame?.remove()
+          restoreStorage()
+        })
+    </script>
+  </body>
+</html>

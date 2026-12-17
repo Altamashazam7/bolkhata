@@ -16,14 +16,21 @@ function createTransactionClient(rows, { duplicateCreate = false } = {}) {
     rpcCalls,
     from() {
       const query = {
-        select() { return query },
+        select(_columns, options = {}) {
+          query.exactCount = options.count === 'exact'
+          return query
+        },
         order() { return query },
         eq(column, value) {
           query[column] = value
           return query
         },
         async range(from, to) {
-          return { data: rows.slice(from, to + 1), error: null }
+          return {
+            data: rows.slice(from, to + 1),
+            count: query.exactCount ? rows.length : null,
+            error: null,
+          }
         },
         async single() {
           const row = rows.find((candidate) => candidate.id === query.id)

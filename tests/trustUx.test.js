@@ -38,7 +38,7 @@ test('mutations update chat state from the latest message snapshot and recalcula
   assert.match(appSource, /messagesRef\.current = updatedMessages/)
   assert.match(appSource, /setMessages\(updatedMessages\)/)
   assert.match(appSource, /setTransactions\(\(current\) => applyTransactionMutation\(current,/)
-  assert.match(appSource, /setLedger\(buildLedger\(allCustomers, transactions, initialLedger\)\)/)
+  assert.match(appSource, /if \(ledgerDataStale\) return\s*setLedger\(buildLedger\(allCustomers, transactions\)\)/)
 })
 
 test('history reverse and delete actions use an in-app confirmation modal', () => {
