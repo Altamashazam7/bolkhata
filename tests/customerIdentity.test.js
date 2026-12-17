@@ -20,7 +20,7 @@ test('builds a confirmed alias with normalized identity and usage metadata', () 
     user_id: 'user-1',
     customer_id: 'customer-1',
     alias: 'महफूज',
-    normalized_alias: 'महफ ज',
+    normalized_alias: 'महफूज',
     source_language: 'devanagari',
     confirmed: true,
     usage_count: 3,

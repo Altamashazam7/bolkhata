@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseAmount, parseMessage } from '../src/messageParser.js'
+import { resolveCustomerSelection } from '../src/customerSelection.js'
 import {
   getConversationCustomerId,
   getCustomerConversationMessages,
@@ -246,6 +247,63 @@ test('parses transactions for full Devanagari and mixed-script customer names', 
       text,
     )
   }
+})
+
+test('parses the requested Hindi and Hinglish transaction names by customer ID', () => {
+  const customers = [
+    { id: 'geeta-id', name: 'Geeta' },
+    { id: 'ramesh-id', name: 'Ramesh' },
+  ]
+  const cases = [
+    ['गीता 500 उधार', 'Geeta', 500, 'loan', 'geeta-id'],
+    ['गीता 500 udhar', 'Geeta', 500, 'loan', 'geeta-id'],
+    ['Geeta 500 उधार', 'Geeta', 500, 'loan', 'geeta-id'],
+    ['Geeta 500 udhar', 'Geeta', 500, 'loan', 'geeta-id'],
+    ['रमेश 200 जमा', 'Ramesh', 200, 'repayment', 'ramesh-id'],
+    ['Ramesh 200 jama', 'Ramesh', 200, 'repayment', 'ramesh-id'],
+  ]
+
+  for (const [command, contact, amount, transactionType, customerId] of cases) {
+    const parsed = parseMessage(command, {}, [], customers, 'Ramesh', 'ramesh-id')
+    assert.deepEqual(parsed, { kind: 'confirmation', contact, amount, transactionType }, command)
+    assert.equal(parsed.matchAudit.matchedCustomerId, customerId, command)
+  }
+})
+
+test('ambiguous Hindi transliterations require an explicit ID before confirmation', () => {
+  const customers = [
+    { id: 'geeta-id', name: 'Geeta' },
+    { id: 'gita-id', name: 'Gita' },
+  ]
+  const parsed = parseMessage('गीता 500 उधार', {}, [], customers)
+
+  assert.equal(parsed.kind, 'customer-picker')
+  assert.deepEqual(
+    parsed.customerMatches.map(({ contact }) => contact.id).sort(),
+    ['geeta-id', 'gita-id'],
+  )
+  assert.equal(getConversationCustomerId(parsed, customers), null)
+  assert.equal(resolveCustomerSelection(parsed, 'gita-id', customers)?.id, 'gita-id')
+  assert.equal(resolveCustomerSelection(parsed, 'other-id', customers), null)
+})
+
+test('conflicting alias and phone references prompt instead of selecting either customer', () => {
+  const customers = [
+    {
+      id: 'pooja-id',
+      name: 'Pooja',
+      aliases: [{ alias: 'पूजा', usage_count: 0, confirmed: true }],
+    },
+    { id: 'mohan-id', name: 'Mohan', phone: '9876543210' },
+  ]
+  const parsed = parseMessage('पूजा 500 उधार 9876543210', {}, [], customers)
+
+  assert.equal(parsed.kind, 'customer-picker')
+  assert.deepEqual(
+    parsed.customerMatches.map(({ contact }) => contact.id).sort(),
+    ['mohan-id', 'pooja-id'],
+  )
+  assert.equal(getConversationCustomerId(parsed, customers), null)
 })
 
 test('parses real shopkeeper shorthand without ne-liye grammar', () => {

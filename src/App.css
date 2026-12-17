@@ -1511,6 +1511,7 @@
 
 .customer-picker button {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1522,6 +1523,18 @@
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
+}
+
+.customer-picker-identity {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.customer-picker-identity > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .customer-picker button:hover {

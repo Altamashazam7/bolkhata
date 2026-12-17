@@ -67,7 +67,7 @@ import {
   isValidIndianMobile,
   normalizeIndianMobile,
 } from './validation.js'
-import { resolveCustomerSelection } from './customerSelection.js'
+import { getMaskedCustomerPhone, resolveCustomerSelection } from './customerSelection.js'
 import { upsertCustomer } from './customerState.js'
 import {
   DUPLICATE_CUSTOMER_NAME_MESSAGE,
@@ -588,7 +588,13 @@ function IdentityConfirmationCard({ message, onConfirm, onCancel, offline }) {
   )
 }
 
-function CustomerPickerCard({ message, customers = [], onSelect, offline }) {
+function CustomerPickerCard({
+  message,
+  customers = [],
+  customerBalances = {},
+  onSelect,
+  offline,
+}) {
   const candidates = Array.isArray(message.customerMatches)
     ? message.customerMatches
       .filter((candidate) =>
@@ -613,18 +619,25 @@ function CustomerPickerCard({ message, customers = [], onSelect, offline }) {
       <strong>Which customer did you mean?</strong>
       {options.length > 0 ? (
         <div className="customer-picker">
-          {options.map(({ contact, confidence }) => (
-          <button
-            key={contact.id}
-            type="button"
-            disabled={offline}
-            title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
-            onClick={() => onSelect(contact)}
-          >
-            <span>{contact.name}</span>
-            <small>{confidence}% match</small>
-          </button>
-          ))}
+          {options.map(({ contact, confidence }) => {
+            const phone = getMaskedCustomerPhone(contact.phone)
+            const balance = getInboxBalancePresentation(customerBalances[contact.id] ?? 0)
+            return (
+              <button
+                key={contact.id}
+                type="button"
+                disabled={offline}
+                title={offline ? OFFLINE_WRITE_TOOLTIP : undefined}
+                onClick={() => onSelect(contact)}
+              >
+                <span className="customer-picker-identity">
+                  <span>{contact.name}</span>
+                  <small>{[phone, balance.label].filter(Boolean).join(' · ')}</small>
+                </span>
+                <small>{confidence}% match</small>
+              </button>
+            )
+          })}
         </div>
       ) : (
         <p role="status">Customer choices are still loading. Please retry after the customer list finishes loading.</p>
@@ -644,6 +657,7 @@ function MessageBubble({
   onCreateCustomer,
   onEditInHistory,
   availableCustomers,
+  customerBalances,
   isSearchTarget = false,
   offline,
 }) {
@@ -680,6 +694,7 @@ function MessageBubble({
           <CustomerPickerCard
             message={message}
             customers={availableCustomers}
+            customerBalances={customerBalances}
             onSelect={(customer) => onCustomerSelect(message.id, customer)}
             offline={offline}
           />
@@ -3707,6 +3722,7 @@ function App() {
                 message={message}
                 isSearchTarget={message.id === searchHighlight?.id}
                 availableCustomers={customers}
+                customerBalances={ledger}
                 onConfirm={confirmEntry}
                 onCancel={cancelEntry}
                 onUndo={undoEntry}

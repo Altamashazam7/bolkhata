@@ -17,11 +17,7 @@ export function normalizeName(value) {
 }
 
 export function normalizeAlias(value) {
-  return value
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
+  return normalizeName(value)
 }
 
 const devanagariConsonants = {
@@ -321,12 +317,17 @@ function getCustomerCandidates(text, contact) {
   return candidates
 }
 
+function getCustomerIdentityKey(contact) {
+  return contact.id ?? contact.name
+}
+
 export function matchCustomer(text, contacts = contactDetails) {
   if (typeof text !== 'string' || !text.trim()) {
     return { status: 'not-found', confidence: 0, matchMethod: null, candidates: [] }
   }
 
   const allCandidates = contacts
+    .filter((contact) => !contact.archived)
     .flatMap((contact) =>
       getCustomerCandidates(text, contact).map((candidate) => ({
         contact,
@@ -342,14 +343,14 @@ export function matchCustomer(text, contacts = contactDetails) {
   const seenCustomers = new Set()
   const candidates = candidatePool
     .filter((candidate) => {
-      const key = candidate.contact.id ?? candidate.contact.name
+      const key = getCustomerIdentityKey(candidate.contact)
       if (seenCustomers.has(key)) return false
       seenCustomers.add(key)
       return true
     })
     .sort((left, right) =>
-      methodPriority(left.matchMethod) - methodPriority(right.matchMethod) ||
-      right.confidence - left.confidence,
+      right.confidence - left.confidence ||
+      methodPriority(left.matchMethod) - methodPriority(right.matchMethod),
     )
 
   if (!candidates.length) {
@@ -360,11 +361,57 @@ export function matchCustomer(text, contacts = contactDetails) {
   const topConfidence = rankedCandidates[0].confidence
   const topMethod = rankedCandidates[0].matchMethod
 
-  const exactMatches = rankedCandidates.filter(
+  const canonicalExactMatches = rankedCandidates.filter(
     ({ matchMethod, confidence }) =>
-      (matchMethod === 'exact_normalized' || matchMethod === 'learned_alias') &&
-      confidence === 100,
+      matchMethod === 'exact_normalized' && confidence === 100,
   )
+  const exactAliasMatches = rankedCandidates.filter(
+    ({ matchMethod, confidence }) =>
+      matchMethod === 'learned_alias' && confidence === 100,
+  )
+  const exactMatches = canonicalExactMatches.length > 0
+    ? canonicalExactMatches
+    : exactAliasMatches
+  const learnedAliasMatches = rankedCandidates.filter(
+    ({ matchMethod, confidence }) =>
+      matchMethod === 'learned_alias' && confidence >= AUTO_SELECT_CONFIDENCE,
+  )
+  const topAliasConfidence = learnedAliasMatches[0]?.confidence ?? 0
+  const closeAliasMatches = learnedAliasMatches.filter(
+    ({ confidence }) => topAliasConfidence - confidence <= AMBIGUITY_CONFIDENCE_GAP,
+  )
+  const phoneMatches = allCandidates.filter(
+    ({ matchMethod, confidence }) => matchMethod === 'phone' && confidence === 100,
+  )
+  if (
+    phoneMatches.length > 0 &&
+    exactMatches.some((exactMatch) => phoneMatches.some(
+      (phoneMatch) =>
+        (phoneMatch.contact.id ?? phoneMatch.contact.name) !==
+        (exactMatch.contact.id ?? exactMatch.contact.name),
+    ))
+  ) {
+    const conflictingCandidates = [...exactMatches, ...phoneMatches]
+      .filter((candidate, index, matches) =>
+        matches.findIndex(({ contact }) =>
+          getCustomerIdentityKey(contact) === getCustomerIdentityKey(candidate.contact),
+        ) === index,
+      )
+    return {
+      status: 'ambiguous',
+      confidence: 100,
+      matchMethod: 'phone',
+      candidates: conflictingCandidates,
+    }
+  }
+  if (canonicalExactMatches.length === 0 && closeAliasMatches.length > 1) {
+    return {
+      status: 'ambiguous',
+      confidence: topAliasConfidence,
+      matchMethod: 'learned_alias',
+      candidates: closeAliasMatches,
+    }
+  }
   if (exactMatches.length > 0) {
     const longestLength = Math.max(...exactMatches.map(({ matchedText }) => matchedText?.length ?? 0))
     const longestCandidates = exactMatches.filter(
@@ -390,8 +437,6 @@ export function matchCustomer(text, contacts = contactDetails) {
   }
 
   const closeCandidates = rankedCandidates.filter(
-    ({ matchMethod }) => matchMethod === topMethod,
-  ).filter(
     ({ confidence }) => topConfidence - confidence <= AMBIGUITY_CONFIDENCE_GAP,
   )
 

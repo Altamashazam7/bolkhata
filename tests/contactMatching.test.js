@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getContactName, matchCustomer } from '../src/contactMatching.js'
+import { getContactName, matchCustomer, normalizeAlias } from '../src/contactMatching.js'
 
 test('matches canonical English names regardless of case', () => {
   assert.equal(getContactName('Ramesh'), 'Ramesh')
@@ -13,6 +13,120 @@ test('matches Hindi-script names to canonical ledger names', () => {
   assert.equal(getContactName('रमेश'), 'Ramesh')
   assert.equal(getContactName('शर्मा जी'), 'Sharma ji')
   assert.equal(getContactName('गीता दीदी'), 'Geeta didi')
+})
+
+test('matches common Roman spellings against Devanagari customer names', () => {
+  const cases = [
+    ['Ramesh', 'रमेश'],
+    ['Sharma', 'शर्मा'],
+    ['Geeta', 'गीता'],
+    ['Gita', 'गीता'],
+    ['Pooja', 'पूजा'],
+    ['Puja', 'पूजा'],
+    ['Rahul', 'राहुल'],
+    ['Ramiz', 'रमीज़'],
+    ['Mohan', 'मोहन'],
+  ]
+
+  for (const [name, text] of cases) {
+    const match = matchCustomer(text, [{ id: name, name }])
+    assert.equal(match.status, 'matched', `${name} / ${text}`)
+    assert.equal(match.contact.id, name, `${name} / ${text}`)
+  }
+})
+
+test('alias normalization preserves Devanagari and Bengali combining marks', () => {
+  assert.notEqual(normalizeAlias('गीता'), normalizeAlias('गिता'))
+  const marks = [
+    ['गीता', 'ी'],
+    ['गीता', 'ा'],
+    ['अंक', 'ं'],
+    ['चाँद', 'ँ'],
+    ['कर्म', '्'],
+    ['মোহন', 'ো'],
+  ]
+  for (const [value, mark] of marks) {
+    assert.ok(normalizeAlias(value).includes(mark), `${value} should retain ${mark}`)
+  }
+})
+
+test('requires confirmation when a learned alias conflicts with a phone match', () => {
+  const match = matchCustomer('पूजा 500 उधार 9876543210', [
+    {
+      id: 'alias-customer',
+      name: 'Pooja',
+      aliases: [{ alias: 'पूजा', usage_count: 0, confirmed: true }],
+    },
+    { id: 'phone-customer', name: 'Mohan', phone: '9876543210' },
+  ])
+
+  assert.equal(match.status, 'ambiguous')
+  assert.deepEqual(
+    match.candidates.map(({ contact }) => contact.id).sort(),
+    ['alias-customer', 'phone-customer'],
+  )
+})
+
+test('requires confirmation when an exact name conflicts with a phone match', () => {
+  const match = matchCustomer('Pooja 500 udhaar 9876543210', [
+    { id: 'named-customer', name: 'Pooja' },
+    { id: 'phone-customer', name: 'Mohan', phone: '9876543210' },
+  ])
+
+  assert.equal(match.status, 'ambiguous')
+  assert.deepEqual(
+    match.candidates.map(({ contact }) => contact.id).sort(),
+    ['named-customer', 'phone-customer'],
+  )
+})
+
+test('requests a choice when common Roman spellings share one Hindi identity', () => {
+  const cases = [
+    ['गीता', [{ id: 'geeta', name: 'Geeta' }, { id: 'gita', name: 'Gita' }]],
+    ['पूजा', [{ id: 'pooja', name: 'Pooja' }, { id: 'puja', name: 'Puja' }]],
+  ]
+
+  for (const [text, customers] of cases) {
+    const match = matchCustomer(text, customers)
+    assert.equal(match.status, 'ambiguous', text)
+    assert.equal(match.candidates.length, 2, text)
+  }
+})
+
+test('an exact canonical name remains authoritative over a learned alias', () => {
+  const match = matchCustomer('गीता 500 उधार', [
+    {
+      id: 'alias-customer',
+      name: 'Pooja',
+      aliases: [{ alias: 'गीता', usage_count: 6, confirmed: true }],
+    },
+    { id: 'canonical-customer', name: 'गीता' },
+  ])
+
+  assert.equal(match.status, 'matched')
+  assert.equal(match.contact.id, 'canonical-customer')
+  assert.equal(match.matchMethod, 'exact_normalized')
+})
+
+test('conflicting high-confidence aliases require customer confirmation', () => {
+  const match = matchCustomer('पूजा 500 उधार', [
+    {
+      id: 'pooja',
+      name: 'Pooja',
+      aliases: [{ alias: 'पूजा', usage_count: 6, confirmed: true }],
+    },
+    {
+      id: 'puja',
+      name: 'Puja',
+      aliases: [{ alias: 'पूजा', usage_count: 0, confirmed: true }],
+    },
+  ])
+
+  assert.equal(match.status, 'ambiguous')
+  assert.deepEqual(
+    match.candidates.map(({ contact }) => contact.id).sort(),
+    ['pooja', 'puja'],
+  )
 })
 
 test('matches full Devanagari, Latin, and mixed-script customer names', () => {
@@ -62,6 +176,20 @@ test('matches customers supplied by the database', () => {
   const customers = [{ name: 'Nisha Sharma' }]
 
   assert.equal(getContactName('Nisha Sharma ne 500 udhaar liye', customers), 'Nisha Sharma')
+})
+
+test('does not match archived customers from a mixed active customer list', () => {
+  const match = matchCustomer('Geeta 500 udhaar', [
+    { id: 'archived-geeta', name: 'Geeta', archived: true },
+    { id: 'active-ramesh', name: 'Ramesh', archived: false },
+  ])
+
+  assert.equal(match.status, 'create-suggested')
+  assert.equal(match.contact, undefined)
+  assert.equal(
+    match.candidates.some(({ contact }) => contact.id === 'archived-geeta'),
+    false,
+  )
 })
 
 test('matches a database customer name spoken in Hindi script', () => {

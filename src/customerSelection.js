@@ -1,3 +1,9 @@
+export function getMaskedCustomerPhone(phone) {
+  if (typeof phone !== 'string') return ''
+  const digits = phone.replace(/\D/gu, '')
+  return digits.length >= 4 ? `•••• ${digits.slice(-4)}` : ''
+}
+
 export function resolveCustomerSelection(message, selectedCustomer, customers = []) {
   const availableCustomers = Array.isArray(customers) ? customers : []
   const selectedId = typeof selectedCustomer === 'string'

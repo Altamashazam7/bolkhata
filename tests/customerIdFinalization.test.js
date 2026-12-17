@@ -2,8 +2,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { buildLedger } from '../src/ledger.js'
-import { resolveCustomerSelection } from '../src/customerSelection.js'
+import {
+  getMaskedCustomerPhone,
+  resolveCustomerSelection,
+} from '../src/customerSelection.js'
 import { matchCustomer } from '../src/contactMatching.js'
+
+const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
 
 test('distinct customer names retain separate IDs and contribute to the shared total', () => {
   const customers = [
@@ -41,6 +46,23 @@ test('legacy duplicate-name data never resolves without an explicit customer ID'
   assert.equal(resolveCustomerSelection(message, 'customer-b', customers), customers[1])
   assert.equal(resolveCustomerSelection(message, 'Ramesh', customers), null)
   assert.equal(resolveCustomerSelection(message, null, customers), null)
+})
+
+test('customer picker phone labels reveal only the final four digits', () => {
+  assert.equal(getMaskedCustomerPhone('+91 98765-43210'), '•••• 3210')
+  assert.equal(getMaskedCustomerPhone('123'), '')
+  assert.equal(getMaskedCustomerPhone(null), '')
+})
+
+test('customer picker uses IDs and shows masked phone and balance without full phone data', () => {
+  const picker = appSource.match(/function CustomerPickerCard\([\s\S]*?(?=\nfunction MessageBubble)/)?.[0]
+  assert.ok(picker)
+  assert.match(picker, /key=\{contact\.id\}/)
+  assert.match(picker, /getMaskedCustomerPhone\(contact\.phone\)/)
+  assert.match(picker, /customerBalances\[contact\.id\]/)
+  assert.match(picker, /\{contact\.name\}/)
+  assert.match(picker, /disabled=\{offline\}/)
+  assert.doesNotMatch(picker, /\{contact\.phone\}/)
 })
 
 test('legacy duplicate-name data requires explicit identity review', () => {
