@@ -45,7 +45,10 @@ import {
   confirmCustomerAlias,
   recordCustomerMatch,
 } from './services/customerIdentityService.js'
-import { getAuditCustomerId } from './customerIdentity.js'
+import {
+  getAuditCustomerId,
+  getCustomerMatchAuditDiagnostic,
+} from './customerIdentity.js'
 import {
   getAuthSession,
   getVerifiedAuthUser,
@@ -2472,8 +2475,14 @@ function App() {
         parsed.customerMatches?.[0]?.matchMethod ??
         'not_found',
     }, authenticatedUserId).catch((error) => {
-      console.error('Failed to record customer match:', error)
-      showNotice('Could not save customer match details.', 'error')
+      console.error(
+        'Customer match audit persistence failed.',
+        getCustomerMatchAuditDiagnostic(error),
+      )
+      showNotice(
+        'Customer match audit could not be saved. This did not affect your entry or cancellation.',
+        'warning',
+      )
     })
     const customerId = getConversationCustomerId(parsed, customers, activeCustomerId)
     const unassignedFeedback = getUnassignedMessageFeedback(parsed, customerId)
@@ -2575,7 +2584,10 @@ function App() {
           matchMethod: 'user_selection',
         }, authenticatedUserId)
       } catch (error) {
-        console.error('Failed to record selected customer match:', error)
+        console.error(
+          'Selected customer match audit persistence failed.',
+          getCustomerMatchAuditDiagnostic(error),
+        )
         identityWarning = 'Customer selected, but match history could not be saved.'
       }
     }

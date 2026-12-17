@@ -117,7 +117,7 @@ test('identity migration and RLS enforce per-user aliases and audit ownership', 
 
 test('identity repository scopes alias writes and uses a server-controlled audit function', async () => {
   const repositorySource = await readFile(
-    new URL('../src/repositories/customerIdentityRepository.js', import.meta.url),
+    new URL('../src/repositories/customerIdentityRepositoryFactory.js', import.meta.url),
     'utf8',
   )
 
