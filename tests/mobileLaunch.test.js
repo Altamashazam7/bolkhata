@@ -18,7 +18,7 @@ test('mobile menu exposes customer search, archive, restore, history, and PDF ac
   }
 
   assert.match(appSource, /aria-label="Open actions"[\s\S]*?className="mobile-action-menu"/)
-  assert.match(appSource, /Search customers[\s\S]*?setMobileCustomerMenuOpen\(true\)/)
+  assert.match(appSource, /Search customers[\s\S]*?navigateBackToCustomerInbox\(\)/)
   assert.match(appSource, /role="dialog"[\s\S]*?aria-modal="true"[\s\S]*?aria-label="Customer list"/)
   assert.ok(appSource.includes('className="mobile-customer-option"'))
   assert.match(styles, /\.mobile-customer-option\s*\{[^}]*min-height:\s*52px/s)

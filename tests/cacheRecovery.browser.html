@@ -88,7 +88,7 @@
 
       function getVisibleCustomers() {
         return [...(frame?.contentDocument?.querySelectorAll(
-          '.contact-item, .unified-search-customer-result',
+          '.contact-item, .mobile-inbox-row, .unified-search-customer-result',
         ) ?? [])]
           .filter((element) => element.getClientRects().length > 0)
       }
@@ -135,8 +135,14 @@
       }
 
       async function reloadAndWait(predicate, message) {
+        const previousDocument = frame.contentDocument
         frame.contentWindow.location.reload()
-        await waitFor(predicate, message)
+        await waitFor(
+          () => frame.contentDocument &&
+            frame.contentDocument !== previousDocument &&
+            predicate(),
+          message,
+        )
       }
 
       function setOnline(value) {
@@ -177,7 +183,7 @@
 
         frame = document.createElement('iframe')
         frame.title = 'BolKhata app under test'
-        frame.style.width = '1280px'
+        frame.style.width = '360px'
         frame.style.height = '900px'
         frame.style.border = '0'
         const scriptEnd = '/script>'
@@ -315,13 +321,18 @@
           'complete online sync should render account A',
         )
         assertPopulatedAccountA('initial online load')
+        assert(
+          frame.contentDocument.querySelector('.mobile-inbox')?.getClientRects().length > 0 &&
+            frame.contentDocument.querySelector('.chat-panel')?.getClientRects().length === 0,
+          'fresh authenticated mobile launch opens Customer Inbox without selecting a conversation',
+        )
         if (new URLSearchParams(location.search).has('hold-after-initial-load')) {
           window.__fixtureReady = true
           await new Promise((resolve) => {
             window.__resumeFixture = resolve
           })
         }
-        const search = frame.contentDocument.querySelector('[aria-label="Search customers and messages"]')
+        const search = frame.contentDocument.querySelector('.mobile-inbox-search input')
         setInputValue(search, 'Ramesh Sharma')
         await waitFor(
           () => getVisibleCustomers().length === 1,
@@ -338,9 +349,56 @@
           'online reload should restore then synchronise the same three customers',
         )
         assertPopulatedAccountA('online reload')
+        const onlineReloadRow = frame.contentDocument.querySelector('.mobile-inbox-row')
+        assert(
+          onlineReloadRow,
+          `online reload rendered no mobile customer row at ${frame.contentWindow.innerWidth}px: ${frame.contentDocument.body.innerText.slice(0, 100)}`,
+        )
+        onlineReloadRow.click()
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        const onlineReloadNavigation = frame.contentWindow.history.state?.bolkhataNavigation
+        assert(
+          onlineReloadNavigation?.view === 'chat' &&
+            onlineReloadNavigation.customerId === 'browser-ramesh',
+          `online reload customer row should select its own ID; current view is ${onlineReloadNavigation?.view ?? 'missing'}`,
+        )
+        const selectedAppShell = frame.contentDocument.querySelector('.app-shell')
+        const selectedChatPanel = frame.contentDocument.querySelector('.chat-panel')
+        const selectedChatStyle = selectedChatPanel
+          ? frame.contentWindow.getComputedStyle(selectedChatPanel)
+          : null
+        assert(
+          selectedAppShell &&
+            !selectedAppShell.classList.contains('whatsapp-v2-inbox-open') &&
+            selectedChatPanel?.getClientRects().length > 0,
+          `online reload selected chat state but shell=${selectedAppShell?.className ?? 'missing'}, display=${selectedChatStyle?.display ?? 'missing'}, body=${frame.contentDocument.body.innerText.slice(0, 100)}`,
+        )
+        await waitFor(
+          () => frame.contentDocument.querySelector('.chat-panel')?.getClientRects().length > 0,
+          'online reload customer navigation should show the chat panel',
+        )
+        const selectedCustomerName = frame.contentDocument
+          .querySelector('.chat-contact strong')
+          ?.textContent.trim()
+        assert(
+          selectedCustomerName === 'Ramesh Sharma',
+          `online reload should show Ramesh after selecting its ID; displayed ${selectedCustomerName ?? 'no customer'}`,
+        )
         assert(
           frame.contentDocument.querySelector('[aria-label="Message"]')?.value === '850 udhar draft',
           'account and customer-specific draft survives reload',
+        )
+        const onlineReloadBack = frame.contentDocument.querySelector(
+          '[aria-label="Back to Customer Inbox"]',
+        )
+        assert(
+          onlineReloadBack,
+          `online reload chat header did not expose Back; header=${frame.contentDocument.querySelector('.chat-header')?.innerText ?? 'missing'}`,
+        )
+        onlineReloadBack.click()
+        await waitFor(
+          () => frame.contentDocument.querySelector('.mobile-inbox')?.getClientRects().length > 0,
+          'online reload navigation returns to inbox',
         )
 
         setOnline(false)
@@ -350,7 +408,15 @@
           'offline reload should restore the cached customers',
         )
         assertPopulatedAccountA('offline reload')
+        frame.style.width = '360px'
+        frame.style.height = '820px'
+        await waitFor(() => frame.contentWindow.innerWidth === 360, 'offline mobile viewport')
         const offlineWriteCount = frame.contentWindow.__fixtureWriteCount
+        frame.contentDocument.querySelector('.mobile-inbox-row').click()
+        await waitFor(
+          () => frame.contentDocument.querySelector('.chat-contact strong')?.textContent === 'Ramesh Sharma',
+          'offline cached customer opens before checking its write controls',
+        )
         const offlineAddCustomer = frame.contentDocument.querySelector('[aria-label="Add customer"]')
         const offlineSendMessage = frame.contentDocument.querySelector('[aria-label="Send message"]')
         const offlineClearHistory = frame.contentDocument.querySelector('[aria-label="Clear chat history"]')
@@ -362,6 +428,11 @@
             offlineClearHistory.disabled &&
             !frame.contentDocument.querySelector('.customer-dialog'),
           'offline customer, message, and history write controls remain blocked',
+        )
+        frame.contentDocument.querySelector('[aria-label="Back to Customer Inbox"]').click()
+        await waitFor(
+          () => frame.contentDocument.querySelector('.mobile-inbox')?.getClientRects().length > 0,
+          'offline write-control check returns to the cached inbox',
         )
         const offlineSearch = frame.contentDocument.querySelector('.mobile-inbox-search input')
         setInputValue(offlineSearch, 'Mohan')
@@ -378,26 +449,40 @@
           () => frame.contentDocument.querySelectorAll('.mobile-inbox-row').length === 3,
           'offline search clear should restore cached customer navigation',
         )
-        assert(
-          frame.contentWindow.__fixtureWriteCount === offlineWriteCount,
-          'offline controls issue no customer or ledger write requests',
+        frame.contentDocument.querySelector('.mobile-inbox-row').click()
+        await waitFor(
+          () => frame.contentDocument.querySelector('.chat-contact strong')?.textContent === 'Ramesh Sharma',
+          'offline cached customer can be opened read-only',
         )
         assert(
           frame.contentDocument.querySelector('[aria-label="Message"]')?.value === '850 udhar draft',
-          'draft remains available after offline reload',
+          'offline mobile navigation retains the customer-specific draft',
+        )
+        frame.contentDocument.querySelector('[aria-label="Back to Customer Inbox"]').click()
+        await waitFor(
+          () => frame.contentDocument.querySelector('.mobile-inbox')?.getClientRects().length > 0,
+          'offline Back returns to the cached inbox',
+        )
+        assert(
+          frame.contentWindow.__fixtureWriteCount === offlineWriteCount,
+          'offline navigation and write controls issue no customer or ledger write requests',
         )
 
         setMode('network-failure')
         setOnline(true)
         await waitFor(
-          () => getFrameText().includes('Could not verify complete server data.'),
+          () => frame.contentDocument.querySelector('.notice')?.textContent.includes(
+            'Could not verify complete server data.',
+          ),
           'failed online requests should report a sync warning',
         )
         assertPopulatedAccountA('network failure')
 
         setMode('incomplete')
         await reloadAndWait(
-          () => getFrameText().includes('Could not verify complete server data.'),
+          () => frame.contentDocument.querySelector('.notice')?.textContent.includes(
+            'Could not verify complete server data.',
+          ),
           'incomplete customer response should report a sync warning',
         )
         assertPopulatedAccountA('incomplete response')
@@ -443,6 +528,12 @@
         assert(
           !['Ramesh Sharma', 'Ramiz', 'Mohan Lal'].some((name) => getFrameText().includes(name)),
           'account B never sees account A customers',
+        )
+        assert(
+          frame.contentWindow.history.state?.bolkhataNavigation?.accountId === accountB &&
+            frame.contentWindow.history.state?.bolkhataNavigation?.view === 'inbox' &&
+            !frame.contentWindow.history.state?.bolkhataNavigation?.customerId,
+          'account switching replaces account A chat state with account B inbox state',
         )
         assert(getCache()?.userId === accountA && getCache().customers.length === 3,
           'account switching preserves account A cache without selecting it for account B')
@@ -491,7 +582,12 @@
         assertPopulatedAccountA('delayed authentication recovery')
 
         setMode('complete')
-        for (const width of [360, 390, 412]) {
+        const reloadNavigationState = frame.contentWindow.history.state?.bolkhataNavigation
+        assert(
+          reloadNavigationState?.view === 'inbox',
+          `ordinary authenticated reload should start at inbox; state was ${JSON.stringify(reloadNavigationState)}`,
+        )
+        for (const width of [320, 360, 390, 412, 480, 720]) {
           frame.style.width = `${width}px`
           frame.style.height = '820px'
           await waitFor(
@@ -503,7 +599,7 @@
           const rows = [...doc.querySelectorAll('.mobile-inbox-row')]
           assert(
             doc.documentElement.scrollWidth <= width &&
-              doc.querySelector('.mobile-inbox').getClientRects().length > 0,
+              doc.querySelector('.mobile-inbox')?.getClientRects().length > 0,
             `${width}px inbox fits without horizontal overflow`,
           )
           assert(
@@ -536,13 +632,50 @@
             .find((button) => button.textContent.trim() === 'All')
           allFilter.click()
           await waitFor(() => doc.querySelectorAll('.mobile-inbox-row').length === 3, `${width}px filter reset`)
+
+          const dueFilter = [...doc.querySelectorAll('.mobile-inbox .inbox-filters button')]
+            .find((button) => button.textContent.trim() === 'Due')
+          dueFilter.click()
+          await waitFor(() => doc.querySelectorAll('.mobile-inbox-row').length === 3, `${width}px due filter`)
+          let list = doc.querySelector('.mobile-inbox-list')
+          let savedInboxScrollTop = 0
+          if (width === 320) {
+            frame.style.height = '420px'
+            await waitFor(() => frame.contentWindow.innerHeight === 420, '320px scroll viewport')
+            list = doc.querySelector('.mobile-inbox-list')
+            assert(
+              list.scrollHeight > list.clientHeight,
+              'long customer list uses the inbox vertical scroll container',
+            )
+            list.scrollTop = Math.min(40, list.scrollHeight - list.clientHeight)
+            savedInboxScrollTop = list.scrollTop
+          }
+
           const rameshRow = [...doc.querySelectorAll('.mobile-inbox-row')]
             .find((row) => row.textContent.includes('Ramesh Sharma'))
+          const navigationBeforeChat = frame.contentWindow.history.state?.bolkhataNavigation
+          const writesBeforeNavigation = frame.contentWindow.__fixtureWriteCount
           rameshRow.click()
+          await new Promise((resolve) => setTimeout(resolve, 50))
+          const chatNavigationState = frame.contentWindow.history.state?.bolkhataNavigation
           await waitFor(
-            () => doc.querySelector('.mobile-inbox').getClientRects().length === 0 &&
-              doc.querySelector('.chat-panel').getClientRects().length > 0,
+            () => doc.querySelector('.mobile-inbox')?.getClientRects().length === 0 &&
+              doc.querySelector('.chat-panel')?.getClientRects().length > 0,
             `${width}px customer navigation should open the chat`,
+          )
+          assert(
+            frame.contentWindow.__fixtureWriteCount === writesBeforeNavigation,
+            `${width}px customer navigation does not create accounting writes`,
+          )
+          assert(
+            chatNavigationState?.view === 'chat' &&
+              chatNavigationState.customerId === 'browser-ramesh' &&
+              !JSON.stringify(frame.contentWindow.history.state).includes('Ramesh Sharma'),
+            `${width}px chat history should select browser-ramesh; before ${JSON.stringify(navigationBeforeChat)}, after ${JSON.stringify(chatNavigationState)}`,
+          )
+          assert(
+            doc.querySelector('[aria-label="Message"]')?.value === '850 udhar draft',
+            `${width}px customer navigation restores the customer-specific draft`,
           )
           const balanceBadge = doc.querySelector('.chat-contact > span')
           const composerInput = doc.querySelector('[aria-label="Message"]')
@@ -553,6 +686,33 @@
               composerInput.getClientRects().length > 0 &&
               sendButton.getBoundingClientRect().height >= 44,
             `${width}px chat balance, readable status, and composer are visible`,
+          )
+          const backButton = doc.querySelector('[aria-label="Back to Customer Inbox"]')
+          assert(
+            backButton.getBoundingClientRect().width >= 44 &&
+              backButton.getBoundingClientRect().height >= 44,
+            `${width}px conversation Back button meets the 44px touch target`,
+          )
+          frame.contentWindow.history.back()
+          await waitFor(
+            () => doc.querySelector('.mobile-inbox')?.getClientRects().length > 0 &&
+              doc.querySelector('.chat-panel')?.getClientRects().length === 0,
+            `${width}px browser Back should return to inbox`,
+          )
+          assert(
+            doc.querySelector('.mobile-inbox .inbox-filter-active')?.textContent.trim() === 'Due',
+            `${width}px inbox filter is preserved after browser Back`,
+          )
+          if (width === 320) {
+            assert(
+              doc.querySelector('.mobile-inbox-list').scrollTop === savedInboxScrollTop,
+              'inbox scroll position is restored after browser Back',
+            )
+          }
+          frame.contentWindow.history.forward()
+          await waitFor(
+            () => doc.querySelector('.chat-contact strong')?.textContent === 'Ramesh Sharma',
+            `${width}px browser Forward should restore the selected conversation`,
           )
           composerInput.focus()
           frame.style.height = '520px'
@@ -566,22 +726,100 @@
           )
           frame.style.height = '820px'
           await waitFor(() => frame.contentWindow.innerHeight === 820, `${width}px viewport restore`)
-          const backToInbox = doc.querySelector('[aria-label="Back to customer inbox"]')
+          const backToInbox = doc.querySelector('[aria-label="Back to Customer Inbox"]')
           backToInbox.click()
           await waitFor(
-            () => doc.querySelector('.mobile-inbox').getClientRects().length > 0,
+            () => doc.querySelector('.mobile-inbox')?.getClientRects().length > 0,
             `${width}px customer navigation should return to inbox`,
           )
+          assert(
+            doc.querySelector('.mobile-inbox .inbox-filter-active')?.textContent.trim() === 'Due',
+            `${width}px visible Back returns through the same inbox state`,
+          )
+
+          const mobileSearch = doc.querySelector('.mobile-inbox-search input')
+          setInputValue(mobileSearch, 'Ramesh')
+          await waitFor(
+            () => doc.querySelector('.mobile-inbox .unified-search-customer-result')
+              ?.getClientRects().length > 0,
+            `${width}px customer search should return a selectable customer`,
+          )
+          doc.querySelector('.mobile-inbox .unified-search-customer-result').click()
+          await waitFor(
+            () => doc.querySelector('.chat-contact strong')?.textContent === 'Ramesh Sharma',
+            `${width}px search-result navigation should open its customer`,
+          )
+          frame.contentWindow.history.back()
+          await waitFor(
+            () => doc.querySelector('.mobile-inbox')?.getClientRects().length > 0,
+            `${width}px search-result Back should return to inbox`,
+          )
+          assert(
+            mobileSearch.value === 'Ramesh',
+            `${width}px search query remains available after returning from a result`,
+          )
+          setInputValue(mobileSearch, '')
+          if (width === 360) {
+            doc.querySelector('.mobile-inbox-header [aria-label="Add customer"]').click()
+            await waitFor(
+              () => doc.querySelector('.customer-dialog')?.getClientRects().length > 0,
+              'mobile Add Customer dialog should open',
+            )
+            assert(
+              typeof frame.contentWindow.history.state?.bolkhataNavigation?.dialogId === 'string',
+              'mobile dialog has an account-scoped history entry',
+            )
+            frame.contentWindow.history.back()
+            await waitFor(
+              () => !doc.querySelector('.customer-dialog') &&
+                doc.querySelector('.mobile-inbox')?.getClientRects().length > 0,
+              'browser Back closes the open mobile dialog before leaving the inbox',
+            )
+            frame.contentWindow.history.forward()
+            await waitFor(
+              () => doc.querySelector('.customer-dialog')?.getClientRects().length > 0,
+              'browser Forward restores the in-memory mobile dialog state',
+            )
+            doc.querySelector('.customer-dialog-close').click()
+            await waitFor(
+              () => !doc.querySelector('.customer-dialog'),
+              'visible dialog close returns through the same history entry',
+            )
+          }
+          const allFilterAgain = [...doc.querySelectorAll('.mobile-inbox .inbox-filters button')]
+            .find((button) => button.textContent.trim() === 'All')
+          allFilterAgain.click()
+          if (width === 320) {
+            frame.style.height = '820px'
+            await waitFor(() => frame.contentWindow.innerHeight === 820, '320px viewport height restore')
+            await reloadAndWait(
+              () => frame.contentDocument.querySelector('.mobile-inbox')?.getClientRects().length > 0 &&
+                frame.contentDocument.querySelector('.mobile-inbox-row')?.getClientRects().length > 0,
+              'mobile reload should open Customer Inbox by default',
+            )
+          }
         }
 
         frame.style.width = '1280px'
         frame.style.height = '900px'
         await waitFor(() => frame.contentWindow.innerWidth === 1280, 'desktop viewport should be restored')
+        assert(
+          frame.contentDocument.querySelector('.sidebar').getClientRects().length > 0 &&
+            frame.contentDocument.querySelector('.chat-panel').getClientRects().length > 0,
+          '1280px desktop retains the split inbox and conversation view',
+        )
         const reminder = frame.contentDocument.querySelector('.reminder-button')
         assert(
           reminder?.getBoundingClientRect().height >= 44 &&
             Number.parseFloat(frame.contentWindow.getComputedStyle(reminder).fontSize) >= 12,
           `reminder action has a comfortable target and readable text (${reminder?.getBoundingClientRect().height ?? 'missing'}px, ${reminder ? frame.contentWindow.getComputedStyle(reminder).fontSize : 'missing'})`,
+        )
+        frame.style.width = '1440px'
+        await waitFor(() => frame.contentWindow.innerWidth === 1440, '1440px desktop viewport should be applied')
+        assert(
+          frame.contentDocument.querySelector('.sidebar').getClientRects().length > 0 &&
+            frame.contentDocument.querySelector('.chat-panel').getClientRects().length > 0,
+          '1440px desktop retains the split inbox and conversation view',
         )
 
         setMode('logout-failure')

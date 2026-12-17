@@ -98,6 +98,13 @@ import {
   sortInboxCustomers,
 } from './inbox.js'
 import {
+  navigateToMobileCustomer,
+  pushMobileDialog,
+  readMobileDialogId,
+  readMobileNavigationState,
+  replaceMobileInbox,
+} from './mobileNavigation.js'
+import {
   getMessageSearchSnippet,
   mergeMessageContext,
   searchCustomersByPriority,
@@ -112,9 +119,13 @@ import {
 } from './customerDrafts.js'
 import './App.css'
 
-const whatsappV2NavigationEnabled =
-  import.meta.env.VITE_WHATSAPP_V2_NAVIGATION === 'true'
 const OFFLINE_WRITE_TOOLTIP = 'Offline - reconnect to make changes.'
+
+function isMobileViewport() {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 720px)').matches
+}
 
 function getCustomerPresentation(name) {
   return contactDetails.find((contact) => contact.name === name) ?? {
@@ -1215,16 +1226,20 @@ function App() {
     bootInbox?.customers.filter((customer) => !customer.archived) ?? [],
   )
   const [allCustomers, setAllCustomers] = useState(bootInbox?.customers ?? [])
+  const allCustomersRef = useRef(allCustomers)
   const [customerDrafts, setCustomerDrafts] = useState(readCustomerDrafts)
   const [activeCustomerId, setActiveCustomerId] = useState(() =>
-    bootInbox?.customers.find((customer) => !customer.archived)?.id ?? null,
+    isMobileViewport()
+      ? null
+      : bootInbox?.customers.find((customer) => !customer.archived)?.id ?? null,
   )
-  const [mobileInboxOpen, setMobileInboxOpen] = useState(whatsappV2NavigationEnabled)
+  const [mobileInboxOpen, setMobileInboxOpen] = useState(true)
   const [inboxFilter, setInboxFilter] = useState('All')
   const [listening, setListening] = useState(false)
   const [notice, setNotice] = useState(null)
   const [customerDialog, setCustomerDialog] = useState(null)
   const [transactionHistoryCustomerId, setTransactionHistoryCustomerId] = useState(null)
+  const mobileDialogSnapshotsRef = useRef(new Map())
   const [customerMenuId, setCustomerMenuId] = useState(null)
   const [customerSearch, setCustomerSearch] = useState('')
   const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState('')
@@ -1262,6 +1277,10 @@ function App() {
   const messageWrites = useRef(Promise.resolve())
   const messagesRef = useRef(initialMessages)
   const authUserIdRef = useRef(null)
+  useLayoutEffect(() => {
+    allCustomersRef.current = allCustomers
+  }, [allCustomers])
+
   useEffect(() => {
     if (!mobileCustomerMenuOpen) return undefined
 
@@ -1433,6 +1452,8 @@ function App() {
       const userId = user?.id ?? null
       if (authUserIdRef.current !== userId) {
         authUserIdRef.current = userId
+        replaceMobileInbox(window.history, userId)
+        mobileDialogSnapshotsRef.current.clear()
         setShopProfile(null)
         setShopProfileUserId(null)
         setShopProfileError('')
@@ -1464,7 +1485,7 @@ function App() {
         setCachedActivity({})
         setCachedTodayCollection(0)
         setActiveCustomerId(null)
-        setMobileInboxOpen(whatsappV2NavigationEnabled)
+        setMobileInboxOpen(true)
         if (userId) {
           const cachedInbox = readInboxCache(userId)
           if (cachedInbox) {
@@ -1481,10 +1502,8 @@ function App() {
             setActivityDataStale(true)
             setDataOwnerUserId(userId)
             setMessagesLoading(navigator.onLine)
-            setActiveCustomerId((current) =>
-              activeCustomers.some((customer) => customer.id === current)
-                ? current
-                : activeCustomers[0]?.id ?? null,
+            setActiveCustomerId(
+              isMobileViewport() ? null : activeCustomers[0]?.id ?? null,
             )
           }
         }
@@ -1526,6 +1545,92 @@ function App() {
       subscription.unsubscribe()
     }
   }, [])
+
+  useEffect(() => {
+    if (!authenticatedUserId) return undefined
+
+    const handlePopState = (event) => {
+      const availableCustomerIds = new Set(
+        allCustomersRef.current
+          .filter((customer) => !customer.archived)
+          .map((customer) => customer.id),
+      )
+      const dialogId = readMobileDialogId(event.state, authenticatedUserId)
+      const dialogSnapshot = dialogId
+        ? mobileDialogSnapshotsRef.current.get(dialogId)
+        : null
+      if (dialogId && !dialogSnapshot) {
+        setCustomerDialog(null)
+        setTransactionHistoryCustomerId(null)
+      }
+
+      const navigation = readMobileNavigationState(
+        event.state,
+        authenticatedUserId,
+        availableCustomerIds,
+      )
+      if (!navigation) {
+        setCustomerDialog(null)
+        setTransactionHistoryCustomerId(null)
+        setActiveCustomerId(null)
+        setMobileInboxOpen(true)
+        return
+      }
+
+      if (dialogSnapshot?.type === 'customer') {
+        setCustomerDialog(dialogSnapshot.dialog)
+        setTransactionHistoryCustomerId(null)
+      } else if (
+        dialogSnapshot?.type === 'history' &&
+        availableCustomerIds.has(dialogSnapshot.customerId)
+      ) {
+        setCustomerDialog(null)
+        setTransactionHistoryCustomerId(dialogSnapshot.customerId)
+      } else {
+        setCustomerDialog(null)
+        setTransactionHistoryCustomerId(null)
+      }
+
+      if (navigation.view === 'inbox') {
+        setMobileInboxOpen(true)
+        return
+      }
+
+      setActiveCustomerId(navigation.customerId)
+      setMobileInboxOpen(false)
+    }
+
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [authenticatedUserId])
+
+  useEffect(() => {
+    if (!authenticatedUserId || !isMobileViewport()) return
+
+    const snapshot = customerDialog
+      ? { type: 'customer', dialog: customerDialog }
+      : transactionHistoryCustomerId
+        ? { type: 'history', customerId: transactionHistoryCustomerId }
+        : null
+    const currentDialogId = readMobileDialogId(
+      window.history.state,
+      authenticatedUserId,
+    )
+
+    if (!snapshot) {
+      if (currentDialogId) window.history.back()
+      return
+    }
+
+    if (currentDialogId) {
+      mobileDialogSnapshotsRef.current.set(currentDialogId, snapshot)
+      return
+    }
+
+    const dialogId = window.crypto.randomUUID()
+    mobileDialogSnapshotsRef.current.set(dialogId, snapshot)
+    pushMobileDialog(window.history, authenticatedUserId, dialogId)
+  }, [authenticatedUserId, customerDialog, transactionHistoryCustomerId])
 
   const SpeechRecognition =
     typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
@@ -1719,7 +1824,9 @@ function App() {
         setActiveCustomerId((current) =>
           activeCustomers.some((customer) => customer.id === current)
             ? current
-            : activeCustomers[0]?.id ?? null,
+            : isMobileViewport()
+              ? null
+              : activeCustomers[0]?.id ?? null,
         )
         setDataOwnerUserId(authenticatedUserId)
         setDataLoadError('')
@@ -1975,6 +2082,42 @@ function App() {
     )
   }
 
+  function openCustomerConversation(customerId) {
+    if (!customers.some((customer) => customer.id === customerId)) {
+      showNotice('This customer is no longer available in the inbox.', 'error')
+      return
+    }
+
+    if (customerId !== activeCustomerId) rememberCustomerScrollPosition()
+    if (isMobileViewport()) {
+      navigateToMobileCustomer(window.history, authenticatedUserId, customerId)
+    }
+    setActiveCustomerId(customerId)
+    setMobileInboxOpen(false)
+  }
+
+  function navigateBackToCustomerInbox() {
+    const customerIds = new Set(
+      allCustomersRef.current
+        .filter((customer) => !customer.archived)
+        .map((customer) => customer.id),
+    )
+    const navigation = readMobileNavigationState(
+      window.history.state,
+      authenticatedUserId,
+      customerIds,
+    )
+    if (navigation?.view === 'chat') {
+      window.history.back()
+      return
+    }
+
+    if (navigation?.view !== 'inbox') {
+      replaceMobileInbox(window.history, authenticatedUserId)
+    }
+    setMobileInboxOpen(true)
+  }
+
   async function loadMoreUnifiedSearchMessages() {
     const query = customerSearch.trim()
     if (
@@ -2027,15 +2170,9 @@ function App() {
   }
 
   function openCustomerSearchResult(customer) {
-    if (!customers.some((entry) => entry.id === customer.id)) {
-      showNotice('This customer is no longer available in the inbox.', 'error')
-      return
-    }
-    rememberCustomerScrollPosition()
-    setActiveCustomerId(customer.id)
-    setMobileInboxOpen(false)
+    openCustomerConversation(customer.id)
     setMobileCustomerMenuOpen(false)
-    setCustomerSearch('')
+    if (!isMobileViewport()) setCustomerSearch('')
   }
 
   async function openMessageSearchResult(message) {
@@ -2046,11 +2183,9 @@ function App() {
       return
     }
 
-    rememberCustomerScrollPosition()
-    setActiveCustomerId(customer.id)
-    setMobileInboxOpen(false)
+    openCustomerConversation(customer.id)
     setMobileCustomerMenuOpen(false)
-    setCustomerSearch('')
+    if (!isMobileViewport()) setCustomerSearch('')
 
     if (messagesRef.current.some((entry) => entry.id === message.id)) {
       setSearchHighlight({ id: message.id, requestId })
@@ -2928,62 +3063,29 @@ function App() {
   }
 
   return (
-    <main className={`app-shell ${whatsappV2NavigationEnabled ? 'whatsapp-v2-navigation' : ''} ${whatsappV2NavigationEnabled && mobileInboxOpen ? 'whatsapp-v2-inbox-open' : ''}`}>
+    <main className={`app-shell whatsapp-v2-navigation ${mobileInboxOpen ? 'whatsapp-v2-inbox-open' : ''}`}>
       <aside className="sidebar">
         <header className="brand-header">
           <div className="brand-mark"><Icon name="book" size={21} /></div>
           <span>bol<span>khata</span></span>
         </header>
 
-        {whatsappV2NavigationEnabled ? (
-          <>
-            <InboxSummary
-              totalToCollect={getOutstandingTotal(allCustomers, ledger)}
-              advances={collectionBreakdown.advanceTotal}
-              todayCollection={inboxTodayCollection}
-              syncing={ledgerSyncing || messagesLoading}
-              offline={offlineReadOnly}
-              notConnected={notConnected}
-              lastUpdated={inboxUpdatedAt}
-              stale={inboxDataStale}
-            />
-            <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
-          </>
-        ) : (
-          <>
-            <InboxConnectionStatus
-              offline={offlineReadOnly}
-              notConnected={notConnected}
-              syncing={ledgerSyncing || messagesLoading}
-              lastUpdated={inboxUpdatedAt}
-              stale={inboxDataStale}
-            />
-            <section className="ledger-overview">
-              <div className="overview-copy">
-                <span className="eyebrow">TOTAL TO COLLECT</span>
-                <strong aria-live="polite">
-                  {getDisplayedBalanceLabel(
-                    { label: formatRupees(getOutstandingTotal(allCustomers, ledger)) },
-                    inboxDataStale,
-                  )}
-                </strong>
-                <div className="collection-breakdown" aria-label="Collection breakdown">
-                  <span>Active dues <strong>{getDisplayedBalanceLabel({ label: formatRupees(collectionBreakdown.activeDues) }, inboxDataStale)}</strong></span>
-                  <span>Archived dues <strong>{getDisplayedBalanceLabel({ label: formatRupees(collectionBreakdown.archivedDues) }, inboxDataStale)}</strong></span>
-                  <span>Advances <strong>{getDisplayedBalanceLabel({ label: formatRupees(collectionBreakdown.advanceTotal) }, inboxDataStale)}</strong></span>
-                </div>
-                <span className="overview-caption"><span className="status-dot" /> Across {allCustomers.length} people</span>
-              </div>
-              <div className="overview-icon"><Icon name="book" size={21} /></div>
-            </section>
-            <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
-          </>
-        )}
+        <InboxSummary
+          totalToCollect={getOutstandingTotal(allCustomers, ledger)}
+          advances={collectionBreakdown.advanceTotal}
+          todayCollection={inboxTodayCollection}
+          syncing={ledgerSyncing || messagesLoading}
+          offline={offlineReadOnly}
+          notConnected={notConnected}
+          lastUpdated={inboxUpdatedAt}
+          stale={inboxDataStale}
+        />
+        <InboxFilters selectedFilter={inboxFilter} onSelect={setInboxFilter} />
 
         <UnifiedSearchInput query={customerSearch} onChange={setCustomerSearch} />
 
         <div className="contact-heading">
-          <span>{whatsappV2NavigationEnabled ? 'CUSTOMER INBOX' : 'YOUR CHATS'}</span>
+          <span>CUSTOMER INBOX</span>
           <button
             type="button"
             className="add-contact"
@@ -3005,9 +3107,7 @@ function App() {
           )}
           {!customerSearch.trim() && visibleCustomers.map((customer) => {
             const presentation = getCustomerPresentation(customer.name)
-            const balancePresentation = whatsappV2NavigationEnabled
-              ? getInboxBalancePresentation(ledger[customer.id] ?? 0)
-              : getBalancePresentation(ledger[customer.id] ?? 0)
+            const balancePresentation = getInboxBalancePresentation(ledger[customer.id] ?? 0)
             const lastActivity = inboxDataStale
               ? cachedActivity[customer.id] ?? inboxActivity[customer.id]
               : inboxActivity[customer.id]
@@ -3018,25 +3118,21 @@ function App() {
                   className={`contact-item ${activeCustomerId === customer.id ? 'contact-active' : ''}`}
                   onClick={() => {
                     rememberCustomerScrollPosition()
-                    setActiveCustomerId(customer.id)
+                    openCustomerConversation(customer.id)
                     setCustomerMenuId(null)
                   }}
                 >
                   <Avatar initials={presentation.initials} color={presentation.color} />
                   <span className="contact-copy">
                     <span className="contact-name">{customer.name}</span>
-                    {whatsappV2NavigationEnabled ? (
-                      <span className="contact-activity">
-                        <span>
-                          {messagesLoading && !cachedActivity[customer.id]
-                            ? 'Loading activity…'
-                            : lastActivity.text}
-                        </span>
-                        <time>{lastActivity.time}</time>
+                    <span className="contact-activity">
+                      <span>
+                        {messagesLoading && !cachedActivity[customer.id]
+                          ? 'Loading activity…'
+                          : lastActivity.text}
                       </span>
-                    ) : (
-                      <span className="contact-note">{customer.phone || presentation.note}</span>
-                    )}
+                      <time>{lastActivity.time}</time>
+                    </span>
                   </span>
                   <span
                     className={`contact-amount balance-badge balance-${balancePresentation.tone}`}
@@ -3137,15 +3233,17 @@ function App() {
         </footer>
       </aside>
 
-      {whatsappV2NavigationEnabled && (
-        <section
+      <section
           className="mobile-inbox"
           aria-label="Customer Inbox"
           aria-hidden={!mobileInboxOpen}
         >
           <header className="mobile-inbox-header">
             <div className="brand-mark"><Icon name="book" size={19} /></div>
-            <h1>Customer Inbox</h1>
+            <div className="mobile-inbox-heading">
+              <strong>BolKhata</strong>
+              <h1>Customer Inbox</h1>
+            </div>
             <button
               type="button"
               className="add-contact"
@@ -3189,10 +3287,7 @@ function App() {
                   type="button"
                   className="mobile-inbox-row"
                   key={customer.id}
-                  onClick={() => {
-                    setActiveCustomerId(customer.id)
-                    setMobileInboxOpen(false)
-                  }}
+                  onClick={() => openCustomerConversation(customer.id)}
                   aria-label={`${customer.name}, ${getDisplayedBalanceLabel(balancePresentation, inboxDataStale)}`}
                 >
                   <Avatar initials={presentation.initials} color={presentation.color} />
@@ -3234,21 +3329,18 @@ function App() {
               </div>
             )}
           </nav>
-        </section>
-      )}
+      </section>
 
       <section className="chat-panel" aria-label="BolKhata conversation">
         <header className="chat-header">
-          {whatsappV2NavigationEnabled && (
-            <button
-              type="button"
-              className="mobile-inbox-back"
-              aria-label="Back to customer inbox"
-              onClick={() => setMobileInboxOpen(true)}
-            >
-              ‹ Inbox
-            </button>
-          )}
+          <button
+            type="button"
+            className="mobile-inbox-back"
+            aria-label="Back to Customer Inbox"
+            onClick={navigateBackToCustomerInbox}
+          >
+            ‹ Inbox
+          </button>
           <div className="mobile-brand"><div className="brand-mark"><Icon name="book" size={18} /></div>bol<span>khata</span></div>
           <Avatar initials={activePresentation.initials} color={activePresentation.color} />
           <div className="chat-contact">
@@ -3369,12 +3461,8 @@ function App() {
                   role="menuitem"
                   onClick={() => {
                     setMobileActionMenuOpen(false)
-                    if (whatsappV2NavigationEnabled) {
-                      setMobileInboxOpen(true)
-                      window.requestAnimationFrame(() => mobileSearchInputRef.current?.focus())
-                    } else {
-                      setMobileCustomerMenuOpen(true)
-                    }
+                    navigateBackToCustomerInbox()
+                    window.requestAnimationFrame(() => mobileSearchInputRef.current?.focus())
                   }}
                 >
                   Search customers
@@ -3430,8 +3518,7 @@ function App() {
                       className="mobile-customer-option"
                       aria-current={customer.isActive ? 'page' : undefined}
                       onClick={() => {
-                        rememberCustomerScrollPosition()
-                        setActiveCustomerId(customer.id)
+                        openCustomerConversation(customer.id)
                         setMobileCustomerMenuOpen(false)
                       }}
                     >

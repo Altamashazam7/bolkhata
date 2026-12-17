@@ -107,10 +107,10 @@ test('inbox filters due, advance, and settled customers without changing All', (
   assert.deepEqual(filterInboxCustomers(customers, balances, 'All'), customers)
 })
 
-test('desktop filters render in both navigation modes and collection text meets contrast target', () => {
+test('desktop and mobile filters render and collection text meets contrast target', () => {
   assert.equal(
     [...appSource.matchAll(/<InboxFilters selectedFilter=\{inboxFilter\}/g)].length,
-    3,
+    2,
   )
   assert.match(styles, /\.inbox-filters button\s*\{[^}]*min-height:\s*40px/s)
 
@@ -130,11 +130,13 @@ test('due badges use a high-contrast red and balance stands out from activity', 
   assert.match(styles, /\.mobile-inbox-activity\s*\{[^}]*font-size:\s*12px/s)
 })
 
-test('feature-flagged inbox rows show customer, balance, activity, and activity time', () => {
-  assert.match(appSource, /VITE_WHATSAPP_V2_NAVIGATION === 'true'/)
+test('mobile inbox is enabled by default and shows customer, balance, activity, and activity time', () => {
+  assert.equal(appSource.includes('VITE_WHATSAPP_V2_NAVIGATION'), false)
+  assert.match(appSource, /className=\{`app-shell whatsapp-v2-navigation \$\{mobileInboxOpen/)
+  assert.match(appSource, /useState\(true\)[\s\S]*?const \[inboxFilter/)
   assert.match(appSource, /aria-label="Customer Inbox"[\s\S]*?className="mobile-inbox-list"/)
   assert.match(appSource, /className="mobile-inbox-name">\{customer\.name\}/)
-  assert.match(appSource, /getBalancePresentation\(ledger\[customer\.id\] \?\? 0\)/)
+  assert.match(appSource, /getInboxBalancePresentation\(ledger\[customer\.id\] \?\? 0\)/)
   assert.match(appSource, /className="mobile-inbox-activity"[\s\S]*?lastActivity\.text/)
   assert.match(appSource, /className="mobile-inbox-time">\{lastActivity\.time\}/)
   assert.match(appSource, /className=\{`balance-badge balance-\$\{balancePresentation\.tone\}`\}/)
@@ -227,8 +229,9 @@ test('transaction history remains available for offline reads', () => {
 })
 
 test('customer selection opens its ledger and back returns to the mounted inbox', () => {
-  assert.match(appSource, /setActiveCustomerId\(customer\.id\)[\s\S]*?setMobileInboxOpen\(false\)/)
-  assert.match(appSource, /aria-label="Back to customer inbox"[\s\S]*?setMobileInboxOpen\(true\)/)
+  assert.match(appSource, /function openCustomerConversation\(customerId\)[\s\S]*?setActiveCustomerId\(customerId\)[\s\S]*?setMobileInboxOpen\(false\)/)
+  assert.match(appSource, /aria-label="Back to Customer Inbox"[\s\S]*?onClick=\{navigateBackToCustomerInbox\}/)
+  assert.match(appSource, /function navigateBackToCustomerInbox\(\)[\s\S]*?window\.history\.back\(\)/)
   assert.match(appSource, /className="mobile-inbox"[\s\S]*?aria-hidden=\{!mobileInboxOpen\}/)
   assert.match(styles, /\.mobile-inbox-list\s*\{[^}]*overflow-y:\s*auto/s)
   assert.match(styles, /\.whatsapp-v2-inbox-open \.mobile-inbox\s*\{\s*display:\s*flex;/)
@@ -238,5 +241,5 @@ test('customer selection opens its ledger and back returns to the mounted inbox'
 test('desktop keeps the inbox beside the ledger chat and exposes activity in customer rows', () => {
   assert.match(styles, /\.app-shell\s*\{[^}]*grid-template-columns:\s*330px minmax\(0,\s*1fr\)/s)
   assert.match(appSource, /className="contact-activity"[\s\S]*?lastActivity\.text[\s\S]*?lastActivity\.time/)
-  assert.match(appSource, /getBalancePresentation\(ledger\[customer\.id\] \?\? 0\)/)
+  assert.match(appSource, /getInboxBalancePresentation\(ledger\[customer\.id\] \?\? 0\)/)
 })

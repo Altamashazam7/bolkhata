@@ -2253,12 +2253,24 @@
     border-bottom: 1px solid #edf0ed;
   }
 
-  .mobile-inbox-header h1 {
+  .mobile-inbox-heading {
     flex: 1;
+    min-width: 0;
+  }
+
+  .mobile-inbox-heading strong {
+    display: block;
+    color: #17613c;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .mobile-inbox-header h1 {
     margin: 0;
     color: #293a30;
-    font-size: 18px;
+    font-size: 16px;
     font-weight: 700;
+    line-height: 1.25;
   }
 
   .mobile-inbox-search {
@@ -2397,6 +2409,9 @@
 
   .mobile-inbox-back {
     display: block;
+    width: auto;
+    min-width: 44px;
+    height: 44px;
     min-height: 44px;
     padding: 0 5px 0 0;
     color: #17613c;

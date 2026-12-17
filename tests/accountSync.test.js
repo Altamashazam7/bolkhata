@@ -283,7 +283,7 @@ test('App refreshes locally and broadcasts after committed account mutations', a
   )
   assert.match(appSource, /setLedgerSyncing\(true\)\s*setDataReload\(\(current\) => current \+ 1\)/)
   assert.match(appSource, /getDisplayedBalanceLabel\(balancePresentation, inboxDataStale\)/)
-  assert.match(appSource, /getDisplayedBalanceLabel\(\s*\{ label: formatRupees\(getOutstandingTotal/)
+  assert.match(appSource, /totalToCollect=\{getOutstandingTotal\(allCustomers, ledger\)\}/)
 
   for (const handler of [
     'saveCustomer',
