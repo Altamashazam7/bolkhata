@@ -28,6 +28,15 @@ export function getAuditCustomerId(matchAudit) {
   return matchAudit?.matchedCustomerId ?? null
 }
 
+export function getCustomerMatchAuditDiagnostic(error) {
+  const code = error?.code
+  return {
+    code: typeof code === 'string' && /^[A-Za-z0-9_-]{1,32}$/u.test(code)
+      ? code
+      : 'unknown',
+  }
+}
+
 export function assertAliasCanBeConfirmed(existing, customerId) {
   if (existing && existing.customer_id !== customerId) {
     throw new Error('This alias is already linked to another customer.')
