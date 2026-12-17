@@ -287,6 +287,58 @@ test('ambiguous Hindi transliterations require an explicit ID before confirmatio
   assert.equal(resolveCustomerSelection(parsed, 'other-id', customers), null)
 })
 
+test('resolves a unique Hindi first name but asks for selection on surname collisions', () => {
+  const customers = [
+    { id: 'ramesh-sharma', name: 'Ramesh Sharma' },
+    { id: 'ramesh-kumar', name: 'Ramesh Kumar' },
+    { id: 'sharma-lal', name: 'Sharma Lal' },
+  ]
+  const uniqueCustomers = [customers[0]]
+  const unique = parseMessage('रमेश 200 जमा', {}, [], uniqueCustomers)
+  assert.equal(unique.kind, 'confirmation')
+  assert.equal(unique.contact, 'Ramesh Sharma')
+  assert.equal(unique.matchAudit.matchedCustomerId, 'ramesh-sharma')
+
+  const ambiguous = parseMessage('शर्मा 100 उधार', {}, [], customers)
+  assert.equal(ambiguous.kind, 'customer-picker')
+  assert.deepEqual(
+    ambiguous.customerMatches.map(({ contact }) => contact.id).sort(),
+    ['ramesh-sharma', 'sharma-lal'],
+  )
+  assert.equal(getConversationCustomerId(ambiguous, customers), null)
+})
+
+test('resolves a confirmed alias token to its customer ID', () => {
+  const customer = {
+    id: 'pooja-id',
+    name: 'Pooja',
+    aliases: [{ alias: 'पूजा दीदी', usage_count: 2, confirmed: true }],
+  }
+  const parsed = parseMessage('दीदी 100 उधार', {}, [], [customer])
+
+  assert.equal(parsed.kind, 'confirmation')
+  assert.equal(parsed.contact, 'Pooja')
+  assert.equal(parsed.matchAudit.matchedCustomerId, 'pooja-id')
+})
+
+test('explicit ambiguous names do not fall back to the active chat', () => {
+  const activeCustomer = { id: 'ramesh-sharma', name: 'Ramesh Sharma' }
+  const customers = [
+    activeCustomer,
+    { id: 'sharma-lal', name: 'Sharma Lal' },
+  ]
+  const parsed = parseMessage(
+    'शर्मा 100 उधार',
+    {},
+    [],
+    customers,
+    activeCustomer.name,
+    activeCustomer.id,
+  )
+  assert.equal(parsed.kind, 'customer-picker')
+  assert.equal(getConversationCustomerId(parsed, customers), null)
+})
+
 test('conflicting alias and phone references prompt instead of selecting either customer', () => {
   const customers = [
     {

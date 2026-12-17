@@ -11,6 +11,7 @@ import {
   mergeMessageContext,
   searchCustomersByPriority,
 } from '../src/unifiedSearch.js'
+import { filterCustomers } from '../src/customerSearch.js'
 
 function createMockClient(responses) {
   const queries = []
@@ -87,6 +88,42 @@ test('customer alias matching preserves normalized Hindi text', () => {
     searchCustomersByPriority(customers, 'सीता').map(({ customer }) => customer.id),
     ['alias'],
   )
+})
+
+test('customer search shares conservative Hindi and Roman name variants', () => {
+  const customers = [
+    { id: 'geeta', name: 'Geeta' },
+    { id: 'gita', name: 'Gita' },
+    { id: 'ramesh', name: 'Ramesh Sharma' },
+    { id: 'pooja', name: 'Pooja', aliases: [{ alias: 'पूजा' }] },
+    { id: 'puja', name: 'Puja' },
+    { id: 'rahul', name: 'Raahul' },
+    { id: 'ramiz', name: 'Ramiz' },
+  ]
+  const cases = [
+    ['गीता', ['geeta', 'gita']],
+    ['Gita', ['geeta', 'gita']],
+    ['रमेश', ['ramesh']],
+    ['शर्मा', ['ramesh']],
+    ['Puja', ['pooja', 'puja']],
+    ['Pooja', ['pooja', 'puja']],
+    ['पूजा', ['pooja', 'puja']],
+    ['Rahul', ['rahul']],
+    ['Raahul', ['rahul']],
+    ['Ramiz', ['ramiz']],
+    ['Rame', ['ramesh']],
+  ]
+
+  for (const [query, expected] of cases) {
+    const unifiedIds = searchCustomersByPriority(customers, query)
+      .map(({ customer }) => customer.id)
+      .sort()
+    const filteredIds = filterCustomers(customers, query)
+      .map(({ id }) => id)
+      .sort()
+    assert.deepEqual(unifiedIds, expected, query)
+    assert.deepEqual(filteredIds, expected, query)
+  }
 })
 
 test('customer search results are bounded and message context merges in sequence order', () => {

@@ -142,27 +142,96 @@ function transliterateScriptText(value) {
     .replace(/[\u0980-\u09FF]+/gu, transliterateBengaliWord)
 }
 
+function normalizeLongVowels(value) {
+  return value.replace(/aa|ee|ii|oo|uu/gu, (vowel) => ({
+    aa: 'a',
+    ee: 'i',
+    ii: 'i',
+    oo: 'u',
+    uu: 'u',
+  })[vowel])
+}
+
 function getNameVariants(value) {
   const normalized = normalizeName(value)
   const transliterated = normalizeName(transliterateScriptText(value))
-  return [...new Set([normalized, transliterated].filter(Boolean))]
+  const romanizedKey = normalizeLongVowels(transliterated)
+  return [...new Set([normalized, transliterated, romanizedKey].filter(Boolean))]
 }
 
-function normalizePhoneticName(value) {
+export function getNameMatchQuality(query, candidate) {
+  const queryVariants = getNameVariants(String(query ?? ''))
+  const candidateVariants = getNameVariants(String(candidate ?? ''))
+  let bestQuality = null
+
+  for (const queryVariant of queryVariants) {
+    const queryTokens = queryVariant.split(' ').filter(Boolean)
+    if (!queryTokens.length) continue
+
+    for (const candidateVariant of candidateVariants) {
+      if (queryVariant === candidateVariant) return 0
+      const candidateTokens = candidateVariant.split(' ').filter(Boolean)
+      const tokenQuality = queryTokens.every((queryToken) =>
+        candidateTokens.some((candidateToken) => candidateToken === queryToken),
+      )
+      if (tokenQuality) {
+        bestQuality = bestQuality === null ? 1 : Math.min(bestQuality, 1)
+        continue
+      }
+
+      const partialQuality = queryTokens.every((queryToken) =>
+        candidateTokens.some((candidateToken) => candidateToken.includes(queryToken)),
+      )
+      if (partialQuality) {
+        bestQuality = bestQuality === null ? 2 : Math.min(bestQuality, 2)
+      }
+    }
+  }
+
+  return bestQuality
+}
+
+function scorePartialName(text, candidate) {
+  for (const textVariant of getNameVariants(text)) {
+    const textTokens = textVariant.split(' ').filter(Boolean)
+    if (!textTokens.length) continue
+
+    for (const candidateVariant of getNameVariants(candidate)) {
+      const candidateTokens = candidateVariant.split(' ').filter(Boolean)
+      if (textTokens.every((textToken) => candidateTokens.includes(textToken))) {
+        return {
+          confidence: 100,
+          matchMethod: 'partial_name',
+          matchedText: textVariant,
+        }
+      }
+    }
+  }
+
+  return { confidence: 0, matchMethod: 'partial_name', matchedText: '' }
+}
+
+function normalizePhoneticName(value, vowelMode) {
   const normalized = normalizeName(transliterateScriptText(value))
-  const consonantKey = normalized
+  const vowelNormalized = vowelMode === 'repeated'
+    ? normalized.replace(/([aeiou])\1+/gu, '$1')
+    : normalizeLongVowels(normalized)
+  return vowelNormalized
     .replace(/ph/gu, 'f')
     .replace(/kh|gh/gu, (value) => value[0])
     .replace(/chh?/gu, 'c')
     .replace(/sh/gu, 's')
-    .replace(/(?:aa|ee|ii|oo|uu)/gu, (value) => value[0])
     .replace(/[z]/gu, 'j')
     .replace(/[q]/gu, 'k')
     .replace(/[v]/gu, 'b')
-    .replace(/([aeiou])(?=.)/gu, '')
-    .replace(/(.)\1+/gu, '$1')
+    .replace(/([bcdfghjklmnpqrstvwxyz])a(?=[bcdfghjklmnpqrstvwxyz])/gu, '$1')
+}
 
-  return consonantKey
+function getPhoneticVariants(value) {
+  return [...new Set([
+    normalizePhoneticName(value, 'long'),
+    normalizePhoneticName(value, 'repeated'),
+  ])]
 }
 
 function levenshteinDistance(left, right) {
@@ -227,7 +296,7 @@ function scoreCandidate(textVariants, candidate, method) {
   let best = { confidence: 0, matchMethod: method, matchedText: '' }
 
   for (const candidateVariant of candidateVariants) {
-    const candidatePhonetic = normalizePhoneticName(candidateVariant)
+    const candidatePhonetics = getPhoneticVariants(candidateVariant)
     for (const textWindow of textWindows) {
       if (candidateVariant === textWindow) {
         best = { confidence: 100, matchMethod: method, matchedText: textWindow }
@@ -238,8 +307,12 @@ function scoreCandidate(textVariants, candidate, method) {
         continue
       }
 
-      const textPhonetic = normalizePhoneticName(textWindow)
-      const phoneticSimilarity = similarity(candidatePhonetic, textPhonetic)
+      const textPhonetics = getPhoneticVariants(textWindow)
+      const phoneticSimilarity = Math.max(...candidatePhonetics.flatMap((candidatePhonetic) =>
+        textPhonetics.map((textPhonetic) =>
+          similarity(candidatePhonetic, textPhonetic),
+        ),
+      ))
       const normalizedSimilarity = similarity(candidateVariant, textWindow)
       const confidence = Math.round(Math.max(
         phoneticSimilarity,
@@ -266,7 +339,7 @@ function normalizePhone(phone) {
     : digits
 }
 
-function getCustomerCandidates(text, contact) {
+function getCustomerCandidates(text, partialNameText, contact) {
   const textVariants = getNameVariants(text)
   const learnedAliases = (contact.aliases ?? [])
     .map((alias) => ({
@@ -282,6 +355,14 @@ function getCustomerCandidates(text, contact) {
       candidates.push({
         ...score,
         confidence: score.confidence === 100 ? alias.confidence : score.confidence,
+      })
+    }
+    const partialAliasScore = scorePartialName(partialNameText, alias.value)
+    if (partialAliasScore.confidence > 0) {
+      candidates.push({
+        ...partialAliasScore,
+        matchMethod: 'learned_alias',
+        confidence: alias.confidence,
       })
     }
   }
@@ -309,6 +390,11 @@ function getCustomerCandidates(text, contact) {
     candidates.push(phoneticScore)
   }
 
+  const partialScore = scorePartialName(partialNameText, contact.name)
+  if (partialScore.confidence > 0) {
+    candidates.push(partialScore)
+  }
+
   const fuzzyScore = scoreCandidate(textVariants, contact.name, 'fuzzy')
   if (fuzzyScore.confidence > phoneticScore.confidence) {
     candidates.push(fuzzyScore)
@@ -321,7 +407,7 @@ function getCustomerIdentityKey(contact) {
   return contact.id ?? contact.name
 }
 
-export function matchCustomer(text, contacts = contactDetails) {
+export function matchCustomer(text, contacts = contactDetails, partialNameText = text) {
   if (typeof text !== 'string' || !text.trim()) {
     return { status: 'not-found', confidence: 0, matchMethod: null, candidates: [] }
   }
@@ -329,7 +415,7 @@ export function matchCustomer(text, contacts = contactDetails) {
   const allCandidates = contacts
     .filter((contact) => !contact.archived)
     .flatMap((contact) =>
-      getCustomerCandidates(text, contact).map((candidate) => ({
+      getCustomerCandidates(text, partialNameText, contact).map((candidate) => ({
         contact,
         ...candidate,
       })),
@@ -486,8 +572,9 @@ function methodPriority(method) {
     phone: 1,
     exact_normalized: 2,
     transliteration: 3,
-    phonetic: 4,
-    fuzzy: 5,
+    partial_name: 4,
+    phonetic: 5,
+    fuzzy: 6,
   }[method] ?? 6
 }
 

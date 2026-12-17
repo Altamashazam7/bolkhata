@@ -1,4 +1,4 @@
-import { normalizeName } from './contactMatching.js'
+import { getNameMatchQuality, normalizeName } from './contactMatching.js'
 
 const MAX_CUSTOMER_RESULTS = 8
 
@@ -14,19 +14,19 @@ export function searchCustomersByPriority(customers, query) {
 
   return customers
     .map((customer, index) => {
-      const name = normalizeName(customer.name)
-      const aliases = (customer.aliases ?? customer.customer_aliases ?? [])
-        .map((alias) => normalizeName(alias.alias ?? alias))
+      const nameQuality = getNameMatchQuality(query, customer.name)
+      const aliasMatch = (customer.aliases ?? customer.customer_aliases ?? [])
+        .some((alias) =>
+          getNameMatchQuality(query, alias.alias ?? alias) !== null,
+        )
       const phoneMatch = phoneQuery.length >= 3 &&
         normalizePhone(customer.phone).includes(phoneQuery)
-      const aliasMatch = normalizedQuery &&
-        aliases.some((alias) => alias.includes(normalizedQuery))
 
       let priority = Number.POSITIVE_INFINITY
-      if (normalizedQuery && name === normalizedQuery) priority = 0
+      if (nameQuality === 0) priority = 0
       else if (aliasMatch) priority = 1
       else if (phoneMatch) priority = 2
-      else if (normalizedQuery && name.includes(normalizedQuery)) priority = 3
+      else if (nameQuality !== null) priority = 3 + nameQuality
 
       return { customer, index, priority }
     })

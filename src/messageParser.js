@@ -221,9 +221,9 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   const isLending = matchesIntent(normalizedCommand, 'loan')
   const isRepayment = matchesIntent(normalizedCommand, 'repayment')
   const transactionType = isRepayment ? 'repayment' : isLending ? 'loan' : 'unknown'
-  const customerMatch = matchCustomer(text, contacts)
   const explicitCustomerText = getExplicitCustomerText(text)
   const hasExplicitCustomer = Boolean(explicitCustomerText)
+  const customerMatch = matchCustomer(text, contacts, explicitCustomerText)
   const hasActiveTransactionShorthand =
     Boolean(activeContact) &&
     amount !== null &&

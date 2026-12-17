@@ -152,6 +152,45 @@ test('matches full Devanagari, Latin, and mixed-script customer names', () => {
   }
 })
 
+test('matches reliable partial Hindi names and requires a choice for collisions', () => {
+  const customers = [
+    { id: 'ramesh-sharma', name: 'Ramesh Sharma' },
+    { id: 'ramesh-kumar', name: 'Ramesh Kumar' },
+    { id: 'sharma-lal', name: 'Sharma Lal' },
+  ]
+
+  const unique = matchCustomer('रमेश', [customers[0]])
+  assert.equal(unique.status, 'matched')
+  assert.equal(unique.contact.id, 'ramesh-sharma')
+
+  const firstNameCollision = matchCustomer('रमेश', customers)
+  assert.equal(firstNameCollision.status, 'ambiguous')
+  assert.deepEqual(
+    firstNameCollision.candidates.map(({ contact }) => contact.id).sort(),
+    ['ramesh-kumar', 'ramesh-sharma'],
+  )
+
+  const surnameCollision = matchCustomer('शर्मा', customers)
+  assert.equal(surnameCollision.status, 'ambiguous')
+  assert.deepEqual(
+    surnameCollision.candidates.map(({ contact }) => contact.id).sort(),
+    ['ramesh-sharma', 'sharma-lal'],
+  )
+
+  const exact = matchCustomer('रमेश शर्मा', customers)
+  assert.equal(exact.status, 'matched')
+  assert.equal(exact.contact.id, 'ramesh-sharma')
+})
+
+test('does not resolve a partial token when the full explicit name conflicts', () => {
+  const match = matchCustomer(
+    'Abdul Rahkan 100 udhaar',
+    [{ id: 'abdul', name: 'Abdul Rahman' }],
+    'Abdul Rahkan',
+  )
+  assert.notEqual(match.status, 'matched')
+})
+
 test('preserves Devanagari vowel marks to distinguish similar customer names', () => {
   const match = matchCustomer('सीता देवी', [
     { id: 'sita', name: 'सीता देवी' },
