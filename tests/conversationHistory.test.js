@@ -8,6 +8,8 @@ import {
   getCustomerConversationMessages,
   getCustomerScrollTop,
   getCustomerSwitchOptions,
+  getPreservedScrollTop,
+  isConversationNearBottom,
   getUnassignedMessageFeedback,
   saveCustomerScrollPosition,
 } from '../src/conversationHistory.js'
@@ -303,6 +305,13 @@ test('stores positions only for the active conversation and restores them within
   assert.equal(getCustomerScrollTop(positions, 'customer-one', 500), 180)
   assert.equal(getCustomerScrollTop(positions, 'customer-one', 100), 100)
   assert.equal(getCustomerScrollTop(new Map(), 'customer-new', -10), 0)
+})
+
+test('conversation scroll helpers distinguish bottom-following from history reading', () => {
+  assert.equal(isConversationNearBottom(920, 1000, 100), true)
+  assert.equal(isConversationNearBottom(800, 1000, 100), false)
+  assert.equal(getPreservedScrollTop(240, 1000, 1400), 640)
+  assert.equal(getPreservedScrollTop(240, 1000, 800), 40)
 })
 
 test('requires explicit confirmation before clearing all conversation history', () => {

@@ -1269,12 +1269,14 @@
 
 .messages {
   display: flex;
+  box-sizing: border-box;
   min-height: 0;
   flex: 1;
   flex-direction: column;
   gap: 13px;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  overflow-anchor: none;
   padding: 20px 24px 14px;
 }
 
@@ -2567,7 +2569,7 @@
 
   .messages {
     gap: 12px;
-    padding: 16px 13px 72px;
+    padding: 16px 13px;
   }
 
   .message-bubble {

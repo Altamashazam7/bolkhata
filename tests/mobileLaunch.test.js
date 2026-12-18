@@ -97,7 +97,8 @@ test('mobile viewport and reminder controls stay usable with readable text', () 
 test('mobile conversation controls preserve per-customer scroll and stay thumb reachable', () => {
   assert.match(appSource, /customerScrollPositionsRef = useRef\(new Map\(\)\)/)
   assert.match(appSource, /scrollCustomerIdRef = useRef\(activeCustomerId\)/)
-  assert.match(appSource, /getCustomerScrollTop\([\s\S]*?customerScrollPositionsRef\.current/)
+  assert.match(appSource, /conversationScrollPinnedRef = useRef\(true\)/)
+  assert.match(appSource, /scrollIntentRef = useRef\(null\)/)
   assert.match(appSource, /onScroll=\{\(\) => \{[\s\S]*?saveCustomerScrollPosition\([\s\S]*?scrollCustomerIdRef\.current/)
   assert.ok(appSource.indexOf('<div className="chat-wallpaper">') <
     appSource.indexOf('<div className="mobile-drawer-overlay">'))
@@ -105,6 +106,20 @@ test('mobile conversation controls preserve per-customer scroll and stay thumb r
   assert.match(styles, /\.archived-customers button\s*\{[^}]*min-height:\s*44px/s)
   assert.match(styles, /\.mobile-archived-customer button\s*\{[^}]*min-height:\s*44px/s)
   assert.match(styles, /\.chat-contact > span\s*\{[^}]*font-size:\s*12px/)
+})
+
+test('conversation updates request bottom following while history context preserves scroll', () => {
+  assert.match(appSource, /function sendMessage[\s\S]*?requestConversationBottomScroll\(\)/)
+  assert.match(appSource, /function addAssistantMessage[\s\S]*?requestConversationBottomScroll\(\)/)
+  assert.match(appSource, /scrollIntentRef\.current = 'preserve'/)
+  assert.match(appSource, /preservedScrollRef\.current = \{[\s\S]*?scrollHeight/)
+  assert.match(appSource, /isConversationNearBottom\([\s\S]*?scrollHeight/)
+})
+
+test('mobile chat viewport uses an independently scrollable messages region', () => {
+  assert.match(styles, /\.messages\s*\{[^}]*box-sizing:\s*border-box[^}]*overflow-y:\s*auto[^}]*overflow-anchor:\s*none/s)
+  assert.match(styles, /@media \(max-width:\s*720px\)[\s\S]*\.messages\s*\{[^}]*padding:\s*16px 13px/s)
+  assert.match(styles, /#root\s*\{[^}]*height:\s*100dvh/s)
 })
 
 test('unavailable search and attachment controls say Coming soon', () => {

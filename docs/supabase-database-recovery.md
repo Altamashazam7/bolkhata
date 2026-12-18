@@ -178,6 +178,13 @@ approved CA and resolvable hostname. Docker Desktop networking and Linux
 fallback and `SCRAM`/TLS behavior. No production hostname/ref or credentials
 were queried or executed in this preparation.
 
+For non-loopback targets, the direct backup script requires
+`--sslmode verify-full` and an explicitly supplied owner-only CA file
+(`--sslrootcert`). `verify-full` checks both certificate trust and hostname.
+The CA is mounted read-only inside the PostgreSQL 17 image. Do not rely on an
+implicit host trust store or silently fall back to `require`. Invalid,
+expired or hostname-mismatched certificates must fail the export.
+
 ### Owner-controlled gocryptfs initialization (interactive)
 
 Do not use or copy the existing `/home/altamash/bolkhata-backups/cipher`

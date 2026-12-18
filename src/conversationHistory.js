@@ -115,13 +115,16 @@ export function getConversationCustomerId(
   const parsedCustomerId =
     parsedMessage?.customerId ?? parsedMessage?.matchAudit?.matchedCustomerId
   if (parsedMessage.kind === 'customer-picker') return null
-  if (parsedMessage.explicitCustomerMention) return null
   if (parsedCustomerId) {
     return availableCustomers.some((customer) => customer.id === parsedCustomerId)
       ? parsedCustomerId
       : null
   }
-  if (parsedMessage.contact || parsedMessage.balance?.contact) return null
+  if (
+    parsedMessage.explicitCustomerMention ||
+    parsedMessage.contact ||
+    parsedMessage.balance?.contact
+  ) return null
   return activeCustomerId &&
     availableCustomers.some((customer) => customer.id === activeCustomerId)
     ? activeCustomerId
@@ -173,6 +176,16 @@ export function saveCustomerScrollPosition(
 
   scrollPositions.set(activeCustomerId, Math.max(0, scrollTop))
   return true
+}
+
+export function isConversationNearBottom(scrollTop, scrollHeight, clientHeight, threshold = 80) {
+  if (![scrollTop, scrollHeight, clientHeight].every(Number.isFinite)) return false
+  return scrollHeight - clientHeight - scrollTop <= threshold
+}
+
+export function getPreservedScrollTop(previousTop, previousHeight, nextHeight) {
+  if (![previousTop, previousHeight, nextHeight].every(Number.isFinite)) return 0
+  return Math.max(0, previousTop + (nextHeight - previousHeight))
 }
 
 export function confirmConversationHistoryClear(confirmDialog) {

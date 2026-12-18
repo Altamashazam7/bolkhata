@@ -264,7 +264,7 @@ test('parses the requested Hindi and Hinglish transaction names by customer ID',
   ]
 
   for (const [command, contact, amount, transactionType, customerId] of cases) {
-    const parsed = parseMessage(command, {}, [], customers, 'Ramesh', 'ramesh-id')
+    const parsed = parseMessage(command, {}, [], customers)
     assert.deepEqual(parsed, { kind: 'confirmation', contact, amount, transactionType }, command)
     assert.equal(parsed.matchAudit.matchedCustomerId, customerId, command)
   }
@@ -411,7 +411,7 @@ test('a named customer always overrides the active chat customer', () => {
   )
 })
 
-test('English, Hindi, and mixed-language names override the active chat', () => {
+test('English, Hindi, and mixed-language names resolve explicitly outside a customer conversation', () => {
   const customers = [
     { id: 'ramesh-id', name: 'Ramesh' },
     { id: 'sita-id', name: 'Sita' },
@@ -429,13 +429,11 @@ test('English, Hindi, and mixed-language names override the active chat', () => 
       { 'ramesh-id': 300, 'sita-id': 0, 'mohan-id': 200 },
       [],
       customers,
-      'Ramesh',
-      'ramesh-id',
     )
     assert.equal(parsed.contact, contact, command)
     assert.equal(parsed.customerId, customerId, command)
     assert.equal(
-      getConversationCustomerId(parsed, customers, 'ramesh-id'),
+      getConversationCustomerId(parsed, customers, null),
       customerId,
       command,
     )
@@ -446,8 +444,6 @@ test('English, Hindi, and mixed-language names override the active chat', () => 
     { 'ramesh-id': 300, 'sita-id': 0, 'mohan-id': 200 },
     [],
     customers,
-    'Ramesh',
-    'ramesh-id',
   )
   assert.equal(balance.balance.customerId, 'mohan-id')
   assert.equal(balance.balance.amount, 200)

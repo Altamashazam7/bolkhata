@@ -48,7 +48,7 @@ test('direct PostgreSQL 17 tool refuses an unmounted destination', (t) => {
   assert.match(result.stderr, /mounted gocryptfs destination/)
 })
 
-test('direct PostgreSQL 17 tool refuses plaintext TLS downgrade on non-loopback hosts', (t) => {
+test('direct PostgreSQL 17 tool requires verified TLS on non-loopback hosts', (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'bolkhata-direct17-tls-'))
   const outputDir = path.join(root, 'output')
   const passwordFile = path.join(root, 'password')
@@ -77,6 +77,6 @@ test('direct PostgreSQL 17 tool refuses plaintext TLS downgrade on non-loopback 
   })
 
   assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /require TLS/)
+  assert.match(result.stderr, /require sslmode verify-full/)
 })
 

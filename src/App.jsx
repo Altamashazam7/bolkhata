@@ -9,8 +9,9 @@ import {
   applyConversationTransactionAction,
   getConversationCustomerId,
   getCustomerConversationMessages,
-  getCustomerScrollTop,
   getCustomerSwitchOptions,
+  isConversationNearBottom,
+  getPreservedScrollTop,
   saveCustomerScrollPosition,
   getUnassignedMessageFeedback,
 } from './conversationHistory.js'
@@ -148,7 +149,7 @@ const initialMessages = [
   {
     id: 2,
     role: 'assistant',
-    text: 'Try “Ramesh ne 500 udhaar liye” or “Ramesh ka kitna baaki hai?”',
+    text: 'Try a transaction like “500 udhaar” in a customer conversation, or ask for that customer’s balance.',
     time: '9:41 AM',
   },
 ]
@@ -1286,6 +1287,10 @@ function App() {
     customerId: activeCustomerId,
     lastMessageId: null,
   })
+  const conversationScrollPinnedRef = useRef(true)
+  const scrollIntentRef = useRef(null)
+  const preservedScrollRef = useRef(null)
+  const conversationInitializedRef = useRef(false)
   const resolvedTransactions = useRef(new Set())
   const accountSyncChannel = useRef(null)
   const recognitionRef = useRef(null)
@@ -2043,35 +2048,39 @@ function App() {
 
     const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id ?? null
     const previousConversation = previousConversationRef.current
-    if (previousConversation.customerId !== activeCustomerId) {
-      const restoredScrollTop = activeCustomerId
-        ? getCustomerScrollTop(
-          customerScrollPositionsRef.current,
-          activeCustomerId,
-          messagesContainer.scrollHeight - messagesContainer.clientHeight,
-        )
-        : 0
-      messagesContainer.scrollTop = restoredScrollTop
-      saveCustomerScrollPosition(
-        customerScrollPositionsRef.current,
-        activeCustomerId,
-        activeCustomerId,
-        messagesContainer.scrollTop,
+    const customerChanged = previousConversation.customerId !== activeCustomerId
+    const isInitialRender = !conversationInitializedRef.current
+
+    if (scrollIntentRef.current === 'preserve' && preservedScrollRef.current) {
+      messagesContainer.scrollTop = getPreservedScrollTop(
+        preservedScrollRef.current.top,
+        preservedScrollRef.current.height,
+        messagesContainer.scrollHeight,
       )
-      scrollCustomerIdRef.current = activeCustomerId
-    } else if (activeCustomerId && lastMessageId !== previousConversation.lastMessageId) {
+    } else if (
+      scrollIntentRef.current === 'bottom' ||
+      customerChanged ||
+      isInitialRender ||
+      (lastMessageId !== previousConversation.lastMessageId &&
+        conversationScrollPinnedRef.current)
+    ) {
       messagesContainer.scrollTop = Math.max(
         0,
         messagesContainer.scrollHeight - messagesContainer.clientHeight,
       )
-      saveCustomerScrollPosition(
-        customerScrollPositionsRef.current,
-        activeCustomerId,
-        activeCustomerId,
-        messagesContainer.scrollTop,
-      )
+      conversationScrollPinnedRef.current = true
     }
 
+    scrollIntentRef.current = null
+    preservedScrollRef.current = null
+    conversationInitializedRef.current = true
+    scrollCustomerIdRef.current = activeCustomerId
+    saveCustomerScrollPosition(
+      customerScrollPositionsRef.current,
+      activeCustomerId,
+      activeCustomerId,
+      messagesContainer.scrollTop,
+    )
     previousConversationRef.current = { customerId: activeCustomerId, lastMessageId }
   }, [activeCustomerId, messages, messagesLoading])
 
@@ -2099,6 +2108,11 @@ function App() {
     )
   }
 
+  function requestConversationBottomScroll() {
+    scrollIntentRef.current = 'bottom'
+    conversationScrollPinnedRef.current = true
+  }
+
   function openCustomerConversation(customerId) {
     if (!customers.some((customer) => customer.id === customerId)) {
       showNotice('This customer is no longer available in the inbox.', 'error')
@@ -2106,6 +2120,7 @@ function App() {
     }
 
     if (customerId !== activeCustomerId) rememberCustomerScrollPosition()
+    if (customerId !== activeCustomerId) requestConversationBottomScroll()
     if (isMobileViewport()) {
       navigateToMobileCustomer(window.history, authenticatedUserId, customerId)
     }
@@ -2216,6 +2231,14 @@ function App() {
         throw new Error('The matching message was not present in the loaded context.')
       }
       const mergedMessages = mergeMessageContext(messagesRef.current, contextMessages)
+      const container = messagesContainerRef.current
+      if (container) {
+        scrollIntentRef.current = 'preserve'
+        preservedScrollRef.current = {
+          top: container.scrollTop,
+          height: container.scrollHeight,
+        }
+      }
       messagesRef.current = mergedMessages
       setMessages(mergedMessages)
       setSearchHighlight({ id: message.id, requestId })
@@ -2226,7 +2249,13 @@ function App() {
     }
   }
 
-  function addAssistantMessage(message, customerId = activeCustomerId) {
+  function addAssistantMessage(message, customerId = activeCustomerId, forceBottom = false) {
+    if (
+      customerId === activeCustomerId &&
+      (forceBottom || conversationScrollPinnedRef.current)
+    ) {
+      requestConversationBottomScroll()
+    }
     const assistantMessage = {
       id: window.crypto.randomUUID(),
       role: 'assistant',
@@ -2453,6 +2482,7 @@ function App() {
       showNotice('Syncing your latest ledger. Please try again in a moment.', 'warning')
       return
     }
+    requestConversationBottomScroll()
     clearNotice()
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
     const parsed = parseMessage(
@@ -2637,7 +2667,7 @@ function App() {
       resolvedMessage = {
         ...identityMessage,
         kind: 'reply',
-        text: 'Tell me who and how much, like “Ramesh ne 500 udhaar liye”.',
+        text: 'Please say the customer, amount, and whether it is udhaar or payment.',
         customerId: customer.id,
         contact: customer.name,
       }
@@ -2768,7 +2798,7 @@ function App() {
     addAssistantMessage({
       text: 'Ho gaya! Entry save ho gayi.',
       kind: 'reply',
-    }, transaction.customerId)
+    }, transaction.customerId, true)
   }
 
   async function undoEntry(id) {
@@ -2817,7 +2847,7 @@ function App() {
     addAssistantMessage({
       text: `${transactionMessage.contact} ka entry undo kar diya.`,
       kind: 'reply',
-    }, transactionMessage.customerId)
+    }, transactionMessage.customerId, true)
   }
 
   async function handleTransactionAction(action, transaction, changes) {
@@ -2884,6 +2914,7 @@ function App() {
     addAssistantMessage(
       { text: 'Theek hai, entry nahi ki.', kind: 'reply' },
       transaction.customerId,
+      true,
     )
   }
 
@@ -3697,6 +3728,14 @@ function App() {
             ref={messagesContainerRef}
             onScroll={() => {
               if (messagesLoading) return
+              const container = messagesContainerRef.current
+              if (container) {
+                conversationScrollPinnedRef.current = isConversationNearBottom(
+                  container.scrollTop,
+                  container.scrollHeight,
+                  container.clientHeight,
+                )
+              }
               saveCustomerScrollPosition(
                 customerScrollPositionsRef.current,
                 scrollCustomerIdRef.current,

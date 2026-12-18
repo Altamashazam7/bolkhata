@@ -16,7 +16,8 @@ Usage:
     --password-file ABSOLUTE_OWNER_ONLY_FILE \
     --output-dir ABSOLUTE_MOUNTED_GOCRYPTFS_DIRECTORY \
     --owner-approved-destination ABSOLUTE_MOUNTED_GOCRYPTFS_DIRECTORY \
-    --confirm-protected-destination
+    --confirm-protected-destination \
+    [--sslrootcert ABSOLUTE_CA_FILE]
 
 Optional:
   --image IMAGE (default: public.ecr.aws/supabase/postgres:17.12.0.002)
@@ -37,6 +38,7 @@ OWNER_APPROVED_DESTINATION=""
 DESTINATION_APPROVED=0
 IMAGE="${POSTGRES17_BACKUP_IMAGE:-public.ecr.aws/supabase/postgres:17.12.0.002}"
 SSLMODE="${PGSSLMODE:-require}"
+SSLROOTCERT=""
 
 while (($#)); do
   case "$1" in
@@ -50,6 +52,7 @@ while (($#)); do
     --confirm-protected-destination) DESTINATION_APPROVED=1; shift ;;
     --image) (($# >= 2)) || fail "--image requires a value"; IMAGE="$2"; shift 2 ;;
     --sslmode) (($# >= 2)) || fail "--sslmode requires a value"; SSLMODE="$2"; shift 2 ;;
+    --sslrootcert) (($# >= 2)) || fail "--sslrootcert requires a value"; SSLROOTCERT="$2"; shift 2 ;;
     --help|-h) usage; exit 0 ;;
     *) fail "unknown option: $1" ;;
   esac
@@ -64,10 +67,19 @@ case "$HOST" in
   localhost|127.*|::1)
     ;;
   *)
-    [[ "$SSLMODE" =~ ^(require|verify-ca|verify-full)$ ]] ||
-      fail "production/non-loopback connections require TLS; sslmode disable/allow/prefer is refused"
-    ;;
+  [[ "$SSLMODE" == "verify-full" ]] ||
+    fail "production/non-loopback connections require sslmode verify-full"
+  ;;
 esac
+if [[ "$SSLMODE" =~ ^(verify-ca|verify-full)$ ]]; then
+  [[ -n "$SSLROOTCERT" && "$SSLROOTCERT" == /* && -f "$SSLROOTCERT" && ! -L "$SSLROOTCERT" ]] ||
+  fail "sslmode $SSLMODE requires an absolute, regular, non-symlink --sslrootcert file"
+  [[ "$(stat -c '%u' -- "$SSLROOTCERT")" == "$(id -u)" ]] ||
+  fail "TLS CA file must be owned by the current user"
+  (( (8#$(stat -c '%a' -- "$SSLROOTCERT") & 077) == 0 )) ||
+  fail "TLS CA file must not grant group or other permissions"
+  SSLROOTCERT="$(realpath -e -- "$SSLROOTCERT")"
+fi
 [[ -n "$OUTPUT_DIR" && "$OUTPUT_DIR" == /* ]] ||
   fail "--output-dir must be absolute"
 ((DESTINATION_APPROVED == 1)) ||
@@ -148,6 +160,9 @@ docker_run=(docker run --rm --network host
   -e PGUSER="$USERNAME"
   -e PGSSLMODE="$SSLMODE"
   -v "$PASSWORD_FILE:/run/secrets/db-password:ro")
+if [[ -n "$SSLROOTCERT" ]]; then
+  docker_run+=(-e PGSSLROOTCERT=/run/tls/root.crt -v "$SSLROOTCERT:/run/tls/root.crt:ro")
+fi
 
 "${docker_run[@]}" "$IMAGE" bash -c 'export PGPASSWORD="$(cat /run/secrets/db-password)"; exec pg_dumpall "$@"' pg_dumpall \
   --roles-only --no-role-passwords --no-comments >"$RUN_DIR/roles.sql" ||

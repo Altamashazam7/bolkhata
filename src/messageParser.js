@@ -80,6 +80,8 @@ const intentPhrases = {
   ],
   repayment: [
     'wapas', 'chuka', 'lota', 'paid', 'paid back', 'gave', 'repaid', 'returned',
+    'wapas diya', 'wapas diye', 'wapas diya', 'wapas diye',
+    'वापस दिया', 'वापस दिए', 'वापस की', 'वापस किया', 'लौटाया', 'लौटाए',
     'payment',
     'jama', 'जमा',
     'jama kiya', 'jama karaya', 'jama karwaya', 'jama kar diya',
@@ -153,6 +155,7 @@ function getExplicitCustomerText(text) {
   const grammarTokens = new Set([
     'ne', 'ka', 'ki', 'ke', 'ko', 'se', 'hai', 'hain', 'tha', 'thi', 'ba',
     'ने', 'का', 'की', 'के', 'को', 'से', 'है', 'हैं', 'था', 'थी', 'बा',
+    'दिया', 'दिए', 'दी',
     'আছে',
     'from', 'by', 'to',
   ])
@@ -224,6 +227,24 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   const explicitCustomerText = getExplicitCustomerText(text)
   const hasExplicitCustomer = Boolean(explicitCustomerText)
   const customerMatch = matchCustomer(text, contacts, explicitCustomerText)
+  if (
+    activeCustomerId &&
+    hasExplicitCustomer &&
+    customerMatch.status === 'matched' &&
+    (
+      (customerMatch.contact.id && customerMatch.contact.id !== activeCustomerId) ||
+      (!customerMatch.contact.id &&
+        normalizeName(customerMatch.contact.name ?? '') !== normalizeName(activeContact ?? ''))
+    )
+  ) {
+    return {
+      kind: 'reply',
+      text: `This message names ${customerMatch.contact.name}, but this conversation is for ${activeContact}. Please choose the correct conversation or clarify which customer you mean.`,
+      customerId: activeCustomerId,
+      explicitCustomerMention: true,
+      conflictingCustomerMention: customerMatch.contact.name,
+    }
+  }
   const hasActiveTransactionShorthand =
     Boolean(activeContact) &&
     amount !== null &&
@@ -289,7 +310,7 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   if (!contact) {
     return {
       kind: 'reply',
-      text: 'I couldn’t find that name in your khata. Try Ramesh, Sharma ji, or Geeta didi.',
+      text: 'I couldn’t identify this customer. Please provide or select a customer and try again.',
       explicitCustomerMention: hasExplicitCustomer,
     }
   }
@@ -317,7 +338,9 @@ export function parseMessage(text, ledger, transactions, contacts, activeContact
   if (amount === null || transactionType === 'unknown') {
     return {
       kind: 'reply',
-      text: 'Tell me who and how much, like “Ramesh ne 500 udhaar liye”.',
+      text: activeContact
+        ? `Please say the amount and whether ${activeContact} took udhaar or returned payment.`
+        : 'Please say the customer, amount, and whether it is udhaar or payment.',
     }
   }
 
