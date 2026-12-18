@@ -129,6 +129,86 @@ Not covered or not guaranteed:
   credentials and project configuration have been restored and application
   behavior validated end to end.
 
+## Direct PostgreSQL 17 logical backup
+
+`scripts/backup-postgres17.sh` uses the actual `pg_dump` and `pg_dumpall`
+executables from `public.ecr.aws/supabase/postgres:17.12.0.002`. It does not
+invoke Supabase CLI or depend on CLI-selected/containerized dump tooling.
+
+The tool requires an owner-approved absolute gocryptfs plaintext mount. Docker
+uses a regular temporary staging directory; completed files are copied into
+the mounted destination and checksummed there. Password material is mounted
+into the container read-only and is not passed as a database password
+command-line argument.
+
+Standard dumps:
+
+- `pg_dumpall --roles-only --no-role-passwords --no-comments`: role definitions.
+- Full custom-format `pg_dump`: database objects/data accessible to the role,
+  including many functions, triggers, RLS objects and sequences where
+  privileges permit.
+- Public custom-format dump and public plain schema/data dumps.
+- `supabase_migrations` custom/plain dumps when that schema exists.
+
+The script does not attempt to reproduce managed platform objects that require
+superuser/platform privileges, and does not claim Auth, Vault, Storage,
+project settings or dashboard configuration. Standard `pg_dump` limitations:
+
+- Password-bearing role attributes and managed-role passwords are not safely
+  portable; reset/reconcile them separately.
+- Supabase managed schemas and platform-owned objects may be omitted or fail
+  by privilege.
+- Extensions and extension-owned objects require matching target extension
+  installation and compatible versions; dumps do not install platform
+  packages or reproduce external keys.
+- Vault ciphertext cannot be decrypted or migrated without the matching
+  project root key.
+- Auth, Storage object bytes and project/provider settings require separate
+  procedures.
+
+### Supabase connection method
+
+An approved direct database hostname or IPv4 session-pooler endpoint may be
+used, subject to the account/network owner's approval. Prefer a session-mode
+pooler endpoint (for management tools) rather than transaction-mode pooling:
+pg_dump expects a stable session and can require session features. TLS should
+normally use `require` or `verify-full`; `verify-full` additionally needs the
+approved CA and resolvable hostname. Docker Desktop networking and Linux
+`--network host` differ: test DNS from the container, and account for IPv6
+fallback and `SCRAM`/TLS behavior. No production hostname/ref or credentials
+were queried or executed in this preparation.
+
+### Owner-controlled gocryptfs initialization (interactive)
+
+Do not use or copy the existing `/home/altamash/bolkhata-backups/cipher`
+configuration for production. Its synthetic passphrase was discarded. Preserve
+that directory until the owner confirms that no recovery depends on it.
+
+Prepare a separate clean destination only in an owner-approved location:
+
+```bash
+mkdir -m 700 -p /approved/outside/repository/bolkhata-backups/cipher \
+  /approved/outside/repository/bolkhata-backups/plaintext
+gocryptfs -init /approved/outside/repository/bolkhata-backups/cipher
+gocryptfs /approved/outside/repository/bolkhata-backups/cipher \
+  /approved/outside/repository/bolkhata-backups/plaintext
+```
+
+Enter the passphrase interactively at both prompts. Do not pass it on argv
+or store it in scripts, shell history, Git or the ciphertext directory.
+Store gocryptfs's displayed master-key recovery material independently
+offline and encrypted. Test recovery before production use. If the passphrase
+or independent recovery material is unavailable, fail safely and do not use
+the destination.
+
+Unmount and remount with:
+
+```bash
+fusermount3 -u /approved/outside/repository/bolkhata-backups/plaintext
+gocryptfs /approved/outside/repository/bolkhata-backups/cipher \
+  /approved/outside/repository/bolkhata-backups/plaintext
+```
+
 ## Destination protection
 
 Keep the bundle on an encrypted volume or in an approved encrypted backup service with:
