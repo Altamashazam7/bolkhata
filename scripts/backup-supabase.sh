@@ -124,7 +124,7 @@ EXPECTED_POSTGRES_MAJOR="${EXPECTED_POSTGRES_MAJOR:-17}"
 PG_DUMP_BIN="${PG_DUMP_BIN:-pg_dump}"
 PG_RESTORE_BIN="${PG_RESTORE_BIN:-pg_restore}"
 
-for tool in git realpath stat sha256sum python3 docker date sed find sort xargs chmod mkdir id cat; do
+for tool in git realpath stat sha256sum python3 docker date sed find sort xargs chmod mkdir id cat findmnt; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool not found: $tool"
 done
 command -v "$PG_DUMP_BIN" >/dev/null 2>&1 || fail "required tool not found: $PG_DUMP_BIN"
@@ -137,10 +137,19 @@ pg_restore_version="$("$PG_RESTORE_BIN" --version 2>/dev/null)" ||
   fail "could not read pg_restore version"
 pg_dump_major="$(printf '%s\n' "$pg_dump_version" | sed -nE 's/.*PostgreSQL\) ([0-9]+)(\..*)?/\1/p')"
 pg_restore_major="$(printf '%s\n' "$pg_restore_version" | sed -nE 's/.*PostgreSQL\) ([0-9]+)(\..*)?/\1/p')"
+# These checks validate only the configured host tools. Supabase CLI performs
+# the remote export and may use its own/containerized pg_dump implementation;
+# a successful host version check or version-only wrapper is not proof of the
+# PostgreSQL major used by that remote export.
 [[ "$pg_dump_major" == "$EXPECTED_POSTGRES_MAJOR" ]] ||
   fail "pg_dump major version must match expected PostgreSQL $EXPECTED_POSTGRES_MAJOR"
 [[ "$pg_restore_major" == "$EXPECTED_POSTGRES_MAJOR" ]] ||
   fail "pg_restore major version must match expected PostgreSQL $EXPECTED_POSTGRES_MAJOR"
+
+mount_type="$(findmnt -T "$OUTPUT_DIR" -n -o FSTYPE 2>/dev/null)" ||
+  fail "could not verify that --output-dir is mounted"
+[[ "$mount_type" == "fuse.gocryptfs" ]] ||
+  fail "--output-dir must be a mounted gocryptfs destination"
 
 if [[ -n "${SUPABASE_BIN:-}" ]]; then
   SUPABASE_CMD=("$SUPABASE_BIN")
@@ -186,6 +195,10 @@ run_dump() {
   local filename="$2"
   shift 2
   local status=0
+  # Remote dump uses CLI 3.x. The database password is necessarily an argv
+  # value for this CLI mode, so this host must be dedicated/single-user.
+  # Suppressed CLI output prevents routine credential/log disclosure, but
+  # cannot sanitize a process table or externally enabled debug logging.
   if "${SUPABASE_CMD[@]}" db dump \
     --remote="$SOURCE_REF" \
     --password "$DB_PASSWORD" \

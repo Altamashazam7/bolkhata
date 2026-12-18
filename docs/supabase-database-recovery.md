@@ -8,10 +8,23 @@ Current known blockers:
 
 - The project is on the Free plan; managed recoverable backups and PITR are not available.
 - The production project has no verified backup or tested restore.
-- PostgreSQL is 17.12. The current WSL `pg_dump` and `pg_restore` are version 18.7; install/use PostgreSQL 17 clients before running the script.
+- Production PostgreSQL is 17.12. Host WSL `pg_dump`, `pg_restore`, and `psql` are 18.7. The existing image `public.ecr.aws/supabase/postgres:17.12.0.002` contains PostgreSQL 17.12 tools, but version-only wrappers are not a backup execution proof.
+- The backup script's host tools are only used for version checks and restore-tool checks; remote database export is delegated to Supabase CLI 3.7.0. Supabase CLI's actual remote pg_dump implementation and bundled/container/host binary selection must be independently verified for the chosen connection method. The script cannot prove which PostgreSQL major the CLI used.
 - `supabase/config.toml` is absent. The linked project ref is stored by the CLI, but record the target explicitly when exporting.
 - The project has Auth users and `supabase_vault` is installed. Auth and Vault dumps are sensitive and are not a substitute for a restore-tested Supabase project clone.
 - The script requires an explicitly approved encrypted destination. No destination is configured here.
+- A valid CLI access token and project-read permissions are required for `db query`; database-password and access-token requirements are separate.
+
+## Synthetic execution-path findings
+
+The following was verified without a production target:
+
+- A synthetic custom PostgreSQL URL was accepted by CLI 3.7.0 and an actual dump completed against a disposable PostgreSQL 17.12 container.
+- A synthetic PostgreSQL 17.12 dump and clean restore, using `--no-owner --no-privileges`, succeeded and restored 2 synthetic customers, 2 synthetic transactions, and 2 synthetic messages.
+- gocryptfs 2.6.1 synthetic initialize, mount, write, unmount, remount, decryption and checksum checks passed.
+- Synthetic containers and temporary dumps/passphrases were removed.
+
+Not verified: remote Supabase CLI's internal pg_dump binary/container selection and PostgreSQL major for a hosted project ref. Do not infer 17.12 from host 17.12 images or a successful 18.7 host dump. Rehearse and trace the exact CLI/project-ref path before claiming production export readiness.
 
 ## Logical export
 
@@ -24,6 +37,15 @@ Current known blockers:
 5. Explicit acknowledgment that this CLI accepts the database password as a short-lived command-line argument. Use a dedicated single-user export host; do not run it in a shared shell.
 
 The script suppresses CLI output to avoid credential leakage, fails on command errors, refuses repository-relative destinations, refuses an existing output bundle, and removes only its own incomplete bundle. It records aggregate source counts, PostgreSQL version, extension names/versions, tool versions, and SHA-256 checksums. It refuses to proceed if Storage buckets or objects exist because this script does not copy Storage files or bucket settings.
+
+The remote dump path is:
+
+1. `supabase db dump --remote=<ref> --password <database-password> --file ...` for roles, public schema/data, Auth schema/data, Vault schema/data, and migration-history schema/data.
+2. `supabase db query --remote=<ref> --read-only --output-format json --file ...` for aggregate baseline metadata.
+
+The database password is used as a CLI process argument for dump commands and may be visible to privileged same-host process inspection. The baseline query does not receive `--password`; it uses the CLI access-token/project API/session path. Keep dump and query credentials/profiles separate and do not print either. The script suppresses normal CLI stdout/stderr, but cannot sanitize a shell process table or an already enabled Supabase debug log.
+
+The script's host `pg_dump` and `pg_restore` version checks do not prove the binary used internally by Supabase CLI for remote dumps. A version-only `pg_dump` wrapper is explicitly insufficient. Before production use, run the exact CLI/project-ref export in an approved, isolated rehearsal and trace/record the PostgreSQL major used by the remote dump implementation.
 
 Example after all prerequisites are approved and configured:
 
@@ -51,6 +73,62 @@ The bundle contains:
 
 The bundle is a logical database archive, not a complete Supabase project clone. It does not contain Storage object bytes, project API keys, Auth provider configuration, SMTP configuration, Edge Functions, Realtime settings, or all dashboard settings. Supabase's documented physical restore-to-new-project flow is preferred when available because it preserves Auth user data and copies the Vault key; project configuration still needs reconfiguration.
 
+## gocryptfs preparation and recovery
+
+The local environment had FUSE and gocryptfs 2.6.1 available. Synthetic initialize/mount/write/unmount/remount/checksum/decryption checks passed. A real destination should be outside the Git repository, owner-only, and on storage that is backed up separately from the passphrase.
+
+gocryptfs uses a password/passphrase to decrypt the on-disk master key. Loss of the passphrase prevents normal decryption; keep an independently protected passphrase recovery copy and, if an approved gocryptfs master-key backup procedure is used, keep the master key separate from the encrypted volume and ciphertext. The master key is sensitive and must not be stored in Git or alongside only the passphrase file. Test recovery from the protected passphrase/master-key copies before production use.
+
+Example synthetic/approved-encrypted mount, with a passphrase file outside Git:
+
+```bash
+mkdir -m 700 -p /approved/outside/repo/cipher /approved/outside/repo/plaintext
+gocryptfs -init -passfile /protected/outside/repo/passphrase \
+  /approved/outside/repo/cipher
+gocryptfs -passfile /protected/outside/repo/passphrase \
+  /approved/outside/repo/cipher /approved/outside/repo/plaintext
+# Copy the completed backup bundle only while mounted.
+fusermount3 -u /approved/outside/repo/plaintext
+gocryptfs -passfile /protected/outside/repo/passphrase \
+  /approved/outside/repo/cipher /approved/outside/repo/plaintext
+```
+
+The script cannot prove filesystem encryption. Independently verify that the destination is encrypted and that unmounting makes plaintext unavailable.
+
+The backup script additionally requires `--output-dir` to be the mounted
+`fuse.gocryptfs` plaintext filesystem. It does not accept an ordinary directory
+or an unmounted gocryptfs mount point.
+
+## Recovery scope
+
+The logical archive prepared by the script covers the application tables,
+customer identity, transactions, messages and audit/history tables in the
+selected public/application schemas, subject to the exact dump flags and any
+hosted-schema restrictions imposed by the selected CLI. Roles, Auth
+schema/data, Vault schema/data and `supabase_migrations` schema/data are
+attempted separately. RLS policies, functions and triggers are intended to be
+included in the relevant schema dumps, but completeness requires a restore
+rehearsal and comparison.
+
+Not covered or not guaranteed:
+
+- Supabase Auth is not a complete project restore; provider configuration,
+  SMTP settings, MFA/configuration state and service keys require separate
+  approved procedures.
+- Vault logical content is not usable without the matching project encryption
+  root key and must not be treated as independently recoverable.
+- Storage object bytes, bucket settings, Edge Functions, Realtime, API keys,
+  dashboard/project configuration and migration/deployment settings are
+  excluded.
+- Extensions, extension objects and migration history require version and
+  privilege-aware restore verification; a logical dump is not proof of a
+  complete extension environment.
+- Database roles, RLS and application objects may be incomplete or require
+  managed-platform restore context.
+- The bundle is not a full disaster-recovery system until its contents,
+  credentials and project configuration have been restored and application
+  behavior validated end to end.
+
 ## Destination protection
 
 Keep the bundle on an encrypted volume or in an approved encrypted backup service with:
@@ -74,6 +152,32 @@ Before restore:
 4. Inspect the archive and test restore order on a disposable staging copy. Supabase-managed `auth`, `storage`, and `vault` schemas are not ordinary application schemas. Do not blindly apply their schema dumps over a new project's managed objects.
 5. Restore database roles/schema/data and `supabase_migrations` history only using a rehearsed Supabase/PostgreSQL procedure. Set new passwords for custom login roles. A logical Vault restore is not recoverable unless the correct encryption root key is available through an approved protected process.
 6. If Storage buckets/objects are introduced, first arrange a separate Storage metadata/settings and object-bytes export. The backup script intentionally stops rather than claim those files are covered.
+
+### Synthetic PostgreSQL 17 Docker restore procedure
+
+This procedure was used only with synthetic data:
+
+```bash
+docker run -d --name bolkhata-recovery-test \
+  -e POSTGRES_PASSWORD='<synthetic-only>' \
+  -e POSTGRES_DB=postgres \
+  -p 55433:5432 \
+  public.ecr.aws/supabase/postgres:17.12.0.002
+
+# Create the dump from an isolated source using PostgreSQL 17 tools.
+docker exec source-container pg_dump \
+  -U postgres -d postgres --format=custom --schema=public \
+  --no-owner --no-privileges > synthetic.dump
+
+docker exec bolkhata-recovery-test \
+  createdb -U postgres postgres_restore_synth
+
+docker exec -i bolkhata-recovery-test pg_restore \
+  -U postgres -d postgres_restore_synth --clean --if-exists \
+  < synthetic.dump
+```
+
+The `--no-owner --no-privileges` options were used for the synthetic plain public-schema rehearsal and are not a production restore recipe: production dumps may require owner/ACL handling, roles, extensions, managed Supabase schemas, and migration history. A full dump containing Supabase defaults may fail with permission errors such as changing `supabase_admin` default privileges unless the target and restore role have the required supported context. Do not bypass those failures by blanket privilege changes.
 
 ## Restore validation
 

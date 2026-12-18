@@ -86,6 +86,7 @@ exit 64
 `
   writeTool(binDir, 'supabase', supabase)
   writeTool(binDir, 'docker', '#!/usr/bin/env bash\n[[ "${1:-}" == "info" ]] && printf "29.10\\n"\n')
+  writeTool(binDir, 'findmnt', '#!/usr/bin/env bash\nprintf "fuse.gocryptfs\\n"\n')
   writeTool(binDir, 'pg_dump', `#!/usr/bin/env bash\nprintf 'pg_dump (PostgreSQL) ${pgMajor}.12\\n'\n`)
   writeTool(binDir, 'pg_restore', `#!/usr/bin/env bash\nprintf 'pg_restore (PostgreSQL) ${pgMajor}.12\\n'\n`)
 
